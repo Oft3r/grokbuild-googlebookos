@@ -81,7 +81,7 @@
     </application>
     <!-- All dialogs, file pickers & popups: always centered and above main windows -->
     <application type="dialog">
-      <decor>yes</decor>
+      <decor>no</decor>
       <maximized>no</maximized>
       <position force="yes">
         <x>center</x>
@@ -91,7 +91,7 @@
       <layer>above</layer>
     </application>
     <application type="utility">
-      <decor>yes</decor>
+      <decor>no</decor>
       <maximized>no</maximized>
       <position force="yes">
         <x>center</x>

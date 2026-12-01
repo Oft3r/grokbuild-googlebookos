@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Grok Build Local Security & Deep-Link Gateway (:18086 -> websockify 127.0.0.1:18087)
+ * Grok Build Local Security, Outbound Browser & Deep-Link Gateway (:18086 -> websockify 127.0.0.1:18087)
  *
- * 1. Enforces strict WebSocket Origin validation (blocks Cross-Site WebSocket Hijacking / CSWSH
- *    from external websites visited in Android's browser).
- * 2. Exposes POST /api/open-url (non-browser callers only, strict cursor:// or grok-build://
- *    scheme validation) so Android OAuth callbacks (e.g. MCP server OAuth) route straight into
- *    Grok Build running on DISPLAY=:1.
- * 3. Transparently proxies noVNC HTTP assets and allowed WebSockets to 127.0.0.1:18087.
+ * 1. Enforces strict WebSocket Origin validation (blocks Cross-Site WebSocket Hijacking / CSWSH).
+ * 2. Exposes POST /api/open-url (non-browser callers only, cursor:// & grok-build:// only)
+ *    to deliver Android Chrome OAuth callbacks back into Grok Build on DISPLAY=:1.
+ * 3. Exposes GET /api/events (same-origin SSE stream to the foreground Android WebView) and
+ *    POST /api/host-open-url (loopback-only, http/https only) so clicking links inside Grok Build
+ *    (Connect Slack, Connect GitHub, MCP OAuth, docs) opens Android Chrome from the foreground APK,
+ *    bypassing Android 16 background activity launch restrictions on Terminal's url_forwarder.
  */
 'use strict';
 
@@ -27,14 +28,22 @@ const ALLOWED_ORIGINS = new Set([
   `http://127.0.0.1:${LISTEN_PORT}`,
 ]);
 
+const sseClients = new Set();
+
 function isValidDeepLink(raw) {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 8192) {
-    return false;
-  }
-  if (/[\x00-\x1f\x7f]/.test(raw)) {
-    return false;
-  }
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 8192) return false;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return false;
   return raw.startsWith('cursor://') || raw.startsWith('grok-build://');
+}
+
+function isValidHttpUrl(raw) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 8192) return false;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return false;
+  return raw.startsWith('http://') || raw.startsWith('https://');
+}
+
+function isLoopbackAddr(addr) {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 }
 
 function dispatchOpenUrl(targetUrl) {
@@ -45,6 +54,8 @@ function dispatchOpenUrl(targetUrl) {
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${RUNTIME_DIR}/bus`,
     ELECTRON_OZONE_PLATFORM_HINT: 'x11',
     GTK_THEME: 'Adwaita:dark',
+    PATH: `/usr/local/lib/grok-bin:${process.env.PATH || '/usr/local/bin:/usr/bin:/bin'}`,
+    BROWSER: '/usr/local/lib/grok-bin/xdg-open',
   });
   delete env.WAYLAND_DISPLAY;
 
@@ -61,6 +72,20 @@ function dispatchOpenUrl(targetUrl) {
   child.unref();
 }
 
+function broadcastHostOpenUrl(url) {
+  const frame = `event: open-url\ndata: ${JSON.stringify({ url })}\n\n`;
+  let delivered = 0;
+  for (const res of sseClients) {
+    try {
+      res.write(frame);
+      delivered++;
+    } catch (_) {
+      sseClients.delete(res);
+    }
+  }
+  return delivered > 0;
+}
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
@@ -71,38 +96,88 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
+function readJsonBody(req, maxBytes, cb) {
+  let body = '';
+  let aborted = false;
+  req.setEncoding('utf8');
+  req.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > maxBytes) {
+      aborted = true;
+      req.destroy();
+    }
+  });
+  req.on('end', () => {
+    if (aborted) return;
+    try {
+      cb(null, JSON.parse(body || '{}'));
+    } catch (e) {
+      cb(e, null);
+    }
+  });
+}
+
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
 
-  if (req.method === 'POST' && urlPath === '/api/open-url') {
-    // Reject cross-origin browser requests (Android HttpURLConnection sends no Origin header)
-    if (req.headers.origin) {
-      return sendJson(res, 403, { ok: false, error: 'Cross-origin requests are forbidden' });
+  // SSE stream consumed only by same-origin WebView client to trigger foreground browser intents
+  if (req.method === 'GET' && urlPath === '/api/events') {
+    if (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin)) {
+      return sendJson(res, 403, { ok: false, error: 'Forbidden origin' });
     }
-    let body = '';
-    req.setEncoding('utf8');
-    req.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > 16384) {
-        req.destroy();
-      }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-store',
+      Connection: 'keep-alive',
     });
-    req.on('end', () => {
+    res.write(': connected\n\n');
+    sseClients.add(res);
+    const keepalive = setInterval(() => {
       try {
-        const parsed = JSON.parse(body || '{}');
-        if (!isValidDeepLink(parsed.url)) {
-          return sendJson(res, 400, { ok: false, error: 'Only cursor:// or grok-build:// URLs are allowed' });
-        }
-        dispatchOpenUrl(parsed.url);
-        return sendJson(res, 200, { ok: true, dispatched: true });
+        res.write(': ping\n\n');
       } catch (_) {
-        return sendJson(res, 400, { ok: false, error: 'Invalid JSON payload' });
+        clearInterval(keepalive);
+        sseClients.delete(res);
       }
+    }, 25000);
+    req.on('close', () => {
+      clearInterval(keepalive);
+      sseClients.delete(res);
     });
     return;
   }
 
-  // Proxy all other HTTP requests to local websockify
+  // Called by VM's /usr/local/lib/grok-bin/xdg-open to open an http(s) URL in Android Chrome
+  if (req.method === 'POST' && urlPath === '/api/host-open-url') {
+    if (!isLoopbackAddr(req.socket.remoteAddress) || req.headers.origin) {
+      return sendJson(res, 403, { ok: false, error: 'Loopback non-browser requests only' });
+    }
+    readJsonBody(req, 16384, (err, parsed) => {
+      if (err || !parsed || !isValidHttpUrl(parsed.url)) {
+        return sendJson(res, 400, { ok: false, error: 'Only http:// or https:// URLs are allowed' });
+      }
+      const delivered = broadcastHostOpenUrl(parsed.url);
+      return sendJson(res, 200, { ok: true, delivered });
+    });
+    return;
+  }
+
+  // Called by Android APK to forward cursor:// or grok-build:// OAuth callbacks into Grok Build
+  if (req.method === 'POST' && urlPath === '/api/open-url') {
+    if (req.headers.origin) {
+      return sendJson(res, 403, { ok: false, error: 'Cross-origin requests are forbidden' });
+    }
+    readJsonBody(req, 16384, (err, parsed) => {
+      if (err || !parsed || !isValidDeepLink(parsed.url)) {
+        return sendJson(res, 400, { ok: false, error: 'Only cursor:// or grok-build:// URLs are allowed' });
+      }
+      dispatchOpenUrl(parsed.url);
+      return sendJson(res, 200, { ok: true, dispatched: true });
+    });
+    return;
+  }
+
+  // Proxy all other HTTP requests to internal websockify
   const proxyReq = http.request(
     {
       hostname: UPSTREAM_HOST,
@@ -149,12 +224,8 @@ server.on('upgrade', (req, clientSocket, head) => {
     clientSocket.pipe(upstreamSocket);
   });
 
-  upstreamSocket.on('error', () => {
-    clientSocket.destroy();
-  });
-  clientSocket.on('error', () => {
-    upstreamSocket.destroy();
-  });
+  upstreamSocket.on('error', () => clientSocket.destroy());
+  clientSocket.on('error', () => upstreamSocket.destroy());
 });
 
 server.listen(LISTEN_PORT, LISTEN_HOST, () => {

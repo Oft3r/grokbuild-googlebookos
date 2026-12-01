@@ -114,10 +114,12 @@ with open(p, "w") as f:
     f.write("\n")
 PYEOF
 
-echo "=== [6/7] Installing Openbox config, headless desktop session, HiDPI noVNC & secure gateway ==="
+echo "=== [6/7] Installing Openbox config, headless desktop session, xdg-open relay, HiDPI noVNC & secure gateway ==="
 cp "$SCRIPT_DIR/openbox-rc.xml" "$HOME/.config/grok-openbox/rc.xml"
 sudo install -m 755 "$SCRIPT_DIR/grok-desktop-session.sh" /usr/local/bin/grok-desktop-session.sh
 sudo install -m 755 "$SCRIPT_DIR/grok_web_bridge.js" /usr/local/bin/grok_web_bridge.js
+sudo mkdir -p /usr/local/lib/grok-bin
+sudo install -m 755 "$SCRIPT_DIR/grok-xdg-open.sh" /usr/local/lib/grok-bin/xdg-open
 
 sudo mkdir -p /usr/local/share/grok-novnc
 sudo ln -sfn /usr/share/novnc/core /usr/local/share/grok-novnc/core

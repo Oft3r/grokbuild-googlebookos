@@ -40,6 +40,11 @@ object DeepLinkHelper {
         return rawUrl.startsWith("cursor://") || rawUrl.startsWith("grok-build://")
     }
 
+    fun isSupportedExternalHttpUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank() || rawUrl.length > 8192) return false
+        return rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
+    }
+
     internal fun escapeJsonString(value: String): String {
         val sb = StringBuilder(value.length + 8)
         for (ch in value) {

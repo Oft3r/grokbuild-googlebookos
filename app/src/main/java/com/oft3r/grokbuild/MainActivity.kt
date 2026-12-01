@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -113,6 +114,20 @@ class AndroidClipboardBridge(private val context: Context) {
         try {
             val cm = context.getSystemService(ClipboardManager::class.java) ?: return
             cm.setPrimaryClip(ClipData.newPlainText("Grok Build", text))
+        } catch (_: Exception) {
+        }
+    }
+}
+
+class AndroidHostBridge(private val context: Context) {
+    @JavascriptInterface
+    fun openExternalUrl(rawUrl: String?) {
+        if (!DeepLinkHelper.isSupportedExternalHttpUrl(rawUrl)) return
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
         } catch (_: Exception) {
         }
     }
@@ -227,6 +242,10 @@ fun GrokBuildScreen(
                             addJavascriptInterface(
                                 AndroidClipboardBridge(context.applicationContext),
                                 "AndroidClipboard"
+                            )
+                            addJavascriptInterface(
+                                AndroidHostBridge(context),
+                                "AndroidHost"
                             )
                             settings.apply {
                                 javaScriptEnabled = true

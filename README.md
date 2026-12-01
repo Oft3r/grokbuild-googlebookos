@@ -122,8 +122,9 @@ flowchart LR
 │   ├── setup-vm.sh                            # Automated end-to-end setup script for Debian 13 ARM64
 │   ├── grok-desktop-session.sh                # Xtigervnc :1 + Openbox + autocutsel + Grok Build watchdog
 │   ├── openbox-rc.xml                         # Borderless, auto-maximizing, multi-window Openbox rules
-│   ├── grok-novnc-index.html                  # Custom HiDpiRFB client (native pointer + clipboard bridge)
-│   ├── grok_web_bridge.js                     # CSWSH Origin-validated proxy & cursor:// deep-link gateway
+│   ├── grok-novnc-index.html                  # Custom HiDpiRFB client (native pointer + clipboard + SSE events)
+│   ├── grok_web_bridge.js                     # CSWSH Origin-validated proxy, SSE URL relay & cursor:// gateway
+│   ├── grok-xdg-open.sh                       # Foreground browser relay for Connect Slack / MCP OAuth links
 │   └── wayland-electron-proxy.py              # Wayland proxy fixing (16,10) CSD pointer offset for CLI launch
 └── app/                                       # Android / Kotlin / Jetpack Compose source project
     ├── build.gradle.kts                       # Gradle config (targetSdk 36, archivesName = GrokBuild)
@@ -229,7 +230,9 @@ Instead of `noVNC`'s default UI (which adds sidebars and triggers a broken touch
   * `"window.controlsStyle": "hidden"` removes duplicate `-`, `□`, `×` buttons from both the Editor and the rewritten Agents Window (`workbench.glass.main.js`).
   * `"files.simpleDialog.enable": true` and `"window.dialogStyle": "custom"` replace external Linux GTK file pickers and alert boxes with Grok Build's built-in dark UI overlays.
 * **`~/.config/gtk-3.0/settings.ini` + `GTK_THEME=Adwaita:dark`:** Styles any fallback GTK dialog (such as the Agents Window folder picker) in dark mode, while Openbox (`type="dialog"` / `type="utility"`) keeps it centered on top (`<layer>above</layer>`).
-* **OAuth & MCP Callbacks (`cursor://`):** Outbound `https://` OAuth pages open in Android's system browser via `url_forwarder.desktop`; when Chrome redirects back to `cursor://anysphere.cursor-mcp/oauth/callback?...`, `GrokBuild-debug.apk` intercepts the intent and forwards it to `/api/open-url`, completing MCP OAuth directly inside Grok Build.
+* **OAuth & MCP Callbacks (Outbound & Inbound):**
+  * **Outbound (`Connect Slack`, `Connect GitHub`, MCP OAuth, docs):** GooglebookOS's default `url_forwarder` runs inside the background `Terminal` app, so Android 16 Background Activity Launch (BAL) restrictions silently block it from opening Chrome while you are inside `GrokBuild-debug.apk`. To solve this, `scripts/grok-xdg-open.sh` (mounted at `/usr/local/lib/grok-bin/xdg-open` ahead of `$PATH` inside the VNC session) relays `http(s)://` URLs via `POST /api/host-open-url` → SSE `/api/events` → `AndroidHostBridge.openExternalUrl()` inside the **foreground** APK, opening Android Chrome instantaneously.
+  * **Inbound (`cursor://` / `grok-build://`):** When Chrome finishes OAuth and redirects to `cursor://anysphere.cursor-mcp/oauth/callback?...`, `GrokBuild-debug.apk` catches the intent and forwards it to `POST /api/open-url`, completing MCP OAuth directly inside Grok Build.
 
 ---
 

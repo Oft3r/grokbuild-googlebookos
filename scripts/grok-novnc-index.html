@@ -219,6 +219,25 @@
 
     window.__syncAndroidClipboard = syncAndroidClipboardToRemote;
 
+    // Listen for outbound http(s) URLs from Grok Build (Connect Slack, MCP OAuth, docs)
+    // and ask the foreground Android APK to launch Chrome directly.
+    function connectHostEvents() {
+      try {
+        const es = new EventSource('/api/events');
+        es.addEventListener('open-url', (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || '{}');
+            if (payload.url && window.AndroidHost && typeof window.AndroidHost.openExternalUrl === 'function') {
+              window.AndroidHost.openExternalUrl(payload.url);
+            } else if (payload.url) {
+              window.open(payload.url, '_blank');
+            }
+          } catch (_) {}
+        });
+      } catch (_) {}
+    }
+
+    connectHostEvents();
     connect();
   </script>
 </body>

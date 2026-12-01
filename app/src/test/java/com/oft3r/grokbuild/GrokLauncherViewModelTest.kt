@@ -176,4 +176,14 @@ class GrokLauncherViewModelTest {
         runCurrent()
         assertEquals(2, forwarded.size)
     }
+
+    @Test
+    fun `DeepLinkHelper validates external http and https URLs strictly`() {
+        assertTrue(DeepLinkHelper.isSupportedExternalHttpUrl("https://cursor.com/dashboard?tab=integrations"))
+        assertTrue(DeepLinkHelper.isSupportedExternalHttpUrl("http://localhost:3000"))
+        assertFalse(DeepLinkHelper.isSupportedExternalHttpUrl("file:///etc/passwd"))
+        assertFalse(DeepLinkHelper.isSupportedExternalHttpUrl("javascript:alert(1)"))
+        assertFalse(DeepLinkHelper.isSupportedExternalHttpUrl("intent://foo"))
+        assertFalse(DeepLinkHelper.isSupportedExternalHttpUrl(null))
+    }
 }
