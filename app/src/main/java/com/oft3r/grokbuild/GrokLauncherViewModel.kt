@@ -34,7 +34,7 @@ class GrokLauncherViewModel(
                     connectionState = ConnectionState.CHECKING,
                     serverUrl = serverUrl,
                     attemptCount = 1,
-                    statusMessage = "Conectando con el entorno de Grok Build..."
+                    statusMessage = "Connecting to Grok Build..."
                 )
             }
 
@@ -42,7 +42,7 @@ class GrokLauncherViewModel(
                 _uiState.update {
                     it.copy(
                         connectionState = ConnectionState.READY,
-                        statusMessage = "Grok Build listo"
+                        statusMessage = "Grok Build ready"
                     )
                 }
                 return@launch
@@ -53,7 +53,7 @@ class GrokLauncherViewModel(
             _uiState.update {
                 it.copy(
                     connectionState = ConnectionState.WAKING_VM,
-                    statusMessage = "Iniciando el entorno Linux de Grok Build..."
+                    statusMessage = "Starting Linux environment and Grok Build..."
                 )
             }
 
@@ -62,14 +62,14 @@ class GrokLauncherViewModel(
                 _uiState.update {
                     it.copy(
                         attemptCount = attempt,
-                        statusMessage = "Esperando a que Grok Build esté listo (intento $attempt/$maxAttempts)..."
+                        statusMessage = "Waiting for Grok Build to be ready (attempt $attempt/$maxAttempts)..."
                     )
                 }
                 if (probe.isServerReachable(serverUrl)) {
                     _uiState.update {
                         it.copy(
                             connectionState = ConnectionState.READY,
-                            statusMessage = "Grok Build listo"
+                            statusMessage = "Grok Build ready"
                         )
                     }
                     // Bring Grok Build APK back in front so Terminal stays hidden behind
@@ -81,7 +81,7 @@ class GrokLauncherViewModel(
             _uiState.update {
                 it.copy(
                     connectionState = ConnectionState.TIMEOUT,
-                    statusMessage = "Grok Build tardó en responder. Verifica que la Terminal esté activa y toca Reintentar."
+                    statusMessage = "Grok Build took too long to respond. Make sure Terminal is active and tap Retry."
                 )
             }
         }

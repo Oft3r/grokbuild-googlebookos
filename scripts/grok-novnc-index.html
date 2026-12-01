@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -62,7 +62,7 @@
   <div id="screen"></div>
   <div id="overlay">
     <div class="spinner"></div>
-    <div id="status">Conectando con Grok Build...</div>
+    <div id="status">Connecting to Grok Build...</div>
   </div>
 
   <script type="module">
@@ -172,7 +172,7 @@
         try { rfb.disconnect(); } catch (_) {}
         rfb = null;
       }
-      statusEl.textContent = 'Conectando con Grok Build...';
+      statusEl.textContent = 'Connecting to Grok Build...';
       overlayEl.classList.remove('hidden');
 
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -193,7 +193,7 @@
       });
 
       rfb.addEventListener('disconnect', () => {
-        statusEl.textContent = 'Reconectando con Grok Build...';
+        statusEl.textContent = 'Reconnecting to Grok Build...';
         overlayEl.classList.remove('hidden');
         reconnectTimer = setTimeout(connect, 1000);
       });

@@ -314,11 +314,11 @@ fun GrokBuildScreen(
                                 contentColor = Color(0xFF0B0D12)
                             )
                         ) {
-                            Text("Reintentar ahora")
+                            Text("Retry now")
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         OutlinedButton(onClick = onOpenTerminal) {
-                            Text("Abrir Terminal", color = Color(0xFFE6EAF2))
+                            Text("Open Terminal", color = Color(0xFFE6EAF2))
                         }
                     }
                 }

@@ -1,63 +1,63 @@
-# Grok Build (antes Cursor) en GooglebookOS (Android Laptop ARM64) — Guía Completa, Scripts y APK Nativo
+# Grok Build (formerly Cursor) on GooglebookOS (Android Laptop ARM64) — Complete Guide, Scripts & Native APK
 
-Este repositorio contiene la arquitectura completa, explicación técnica a fondo, scripts de automatización para la VM Linux Debian 13 (`arm64`) y la aplicación nativa de Android (**`GrokBuild-debug.apk`**) para ejecutar **Grok Build (`cursor` ARM64)** en **GooglebookOS / Android Laptop** como una app independiente de escritorio.
+This repository contains the complete, in-depth technical guide, Debian 13 ARM64 Linux VM automation scripts, and the native Android wrapper application (**`GrokBuild-debug.apk`**) to run **Grok Build (`cursor` ARM64)** on **GooglebookOS / Android Laptop** as a standalone desktop-grade application.
 
-### Características principales
+### Key Highlights
 
-* **App nativa en el cajón de aplicaciones (`GrokBuild-debug.apk` v2):** Icono adaptativo propio en el launcher, barra de tareas y Apps Recientes de Android, sin tener que abrir la Terminal ni escribir comandos.
-* **Auto-despertar automático de la VM Linux:** Si la VM está dormida, el APK inicia `com.android.virtualization.terminal` en segundo plano, espera a que Grok Build esté listo y vuelve a ponerse al frente automáticamente.
-* **Soporte completo de múltiples ventanas (Editor ↔ Modo Agente):** Al ejecutarse dentro de un escritorio dedicado **Openbox + Xtigervnc**, alternar entre la ventana del **Editor**, la nueva **Agents Window (`workbench.glass.main.js`)** y los diálogos emergentes funciona de forma instantánea.
-* **Una sola barra de ventana:** Openbox elimina los bordes externos de Linux y `"window.controlsStyle": "hidden"` oculta los botones duplicados (`-`, `□`, `×`) dentro de Grok Build, dejando únicamente la barra nativa de Android.
-* **Puntero nativo de GooglebookOS y alineación 1:1:** Desactiva el cursor falso de `noVNC` (que se congelaba en dispositivos táctiles) y elimina el desfase de coordenadas `(16, 10)` de Electron.
-* **Portapapeles bidireccional Android ↔ Grok Build:** Puente JavaScript nativo (`AndroidClipboardBridge`) + `autocutsel`/`vncconfig` para copiar y pegar (`Ctrl+C` / `Ctrl+V`) entre Android y Grok Build.
-* **Fluidez optimizada y nitidez HiDPI:** Framebuffer dinámico a `1.25x` con compresión zlib sin pérdida (`compressionLevel = 2`), `Xtigervnc -FrameRate 60 -CompareFB 1` y escala interna `1.15x`.
-* **Actualizaciones automáticas desatendidas:** Repositorio APT oficial ARM64 + `unattended-upgrades` + hook `DPkg::Post-Invoke` que re-aplica parches y reinicia el servicio únicamente cuando el paquete `cursor` realmente cambia.
-* **Lanzamiento opcional por Terminal (Wayland):** Incluye [`wayland-electron-proxy.py`](scripts/wayland-electron-proxy.py) para lanzar `grok-build` directo desde la Terminal sin desfase del puntero.
-
----
-
-## ¿Por qué esta arquitectura es distinta a `vscode-googlebookos`?
-
-En Visual Studio Code (`vscode-googlebookos`), el APK apunta a un servidor web nativo (`code-tunnel serve-web`). Al inspeccionar empíricamente el paquete oficial de **Grok Build (`cursor_3.32.24_arm64.deb`, 30 nov 2026)** y probar sus binarios y endpoints en vivo, confirmamos **tres restricciones reales** que obligaron a diseñar esta arquitectura dedicada:
-
-1. **Grok Build / Cursor eliminó `serve-web`:**
-   * Su binario `/usr/share/cursor/bin/cursor-tunnel` no incluye el subcomando `serve-web` (solo `tunnel`, `ext`, `status`, `version`, `update`, `help`).
-   * Su CDN oficial (`cursor.blob.core.windows.net/remote-releases/<commit>/vscode-reh-web-linux-arm64.tar.gz`) devuelve **`HTTP 404`**; únicamente publican `vscode-reh-linux-arm64.tar.gz` (host remoto para SSH, sin interfaz web).
-   * Toda la interfaz propietaria (Tab autocomplete, Composer y la nueva *Agents Window* `out/vs/glass/`) vive dentro del cliente Electron de escritorio.
-2. **Limitaciones del puente Wayland (`sommelier` / `ANDROID-WL-1`) de GooglebookOS:**
-   * **Atado a la app Terminal:** Si Terminal está minimizado, las ventanas de `sommelier` no se traen solas al frente como una app independiente de Android.
-   * **Bloqueo al cambiar a la segunda ventana (Modo Agente):** Grok Build separa el **Editor** (`window1`) y la **Agents Window** (`window2`) en dos ventanas top-level distintas. El puente `sommelier` no conmuta el foco entre ambas, impidiendo pasar a Modo Agente.
-   * **Desfase de puntero por sombras CSD:** `ANDROID-WL-1` no anuncia `zxdg_decoration_manager_v1` y no compensa el desplazamiento `(16, 10)` de `xdg_surface.set_window_geometry` que dibuja Electron en ventanas sin marco.
-3. **Solución unificada (`Xtigervnc :1` + `Openbox` + `HiDpiRFB` + APK WebView):**
-   * Al ejecutar el binario real ARM64 de Grok Build en un display X11 aislado (`:1`) gobernado por **Openbox** y transmitirlo por loopback local (`127.0.0.1`, latencia `< 1 ms`) al `WebView` del APK, resolvemos de golpe la independencia de Terminal, el cambio multi-ventana **Editor ↔ Modo Agente**, la barra única, el puntero exacto y el portapapeles.
+* **Native Android App Drawer App (`GrokBuild-debug.apk`):** Dedicated adaptive vector icon in the Android app drawer, taskbar, and Recents — no need to manually open Terminal or type commands.
+* **Automatic Linux VM Wakeup:** If the Debian Terminal VM is asleep, the APK wakes `com.android.virtualization.terminal` in the background, waits until Grok Build is reachable, and automatically brings itself back to the front.
+* **Full Multi-Window Support (Editor ↔ Agents Window):** Running inside a dedicated **Openbox + Xtigervnc** headless session enables instant focus switching between the **Editor** window, the rewritten **Agents Window (`workbench.glass.main.js`)**, and centered modal dialogs.
+* **Single Native Window Bar:** Openbox strips all outer Linux window borders (`decor=no`, `maximized=yes`) and `"window.controlsStyle": "hidden"` disables Grok Build's internal minimize/maximize/close controls, leaving only Android's single native window bar.
+* **Native GooglebookOS System Pointer & 1:1 Accuracy:** Disables `noVNC`'s touch-fallback fake `<canvas>` cursor (which froze after clicks on touchscreen laptops) and eliminates Electron's `(16, 10)` Wayland CSD shadow pointer offset.
+* **Bi-Directional Android ↔ Grok Build Clipboard Bridge:** Custom JavaScript interface (`AndroidClipboardBridge`) paired with `autocutsel` / `vncconfig` for seamless `Ctrl+C` / `Ctrl+V` between Android apps and Grok Build.
+* **Tuned HiDPI Clarity & Smooth Refresh:** Dynamic framebuffer capped at `1.25x` with lossless zlib compression (`compressionLevel = 2`, `qualityLevel = 7`), `Xtigervnc -FrameRate 60 -CompareFB 1`, and internal `1.15x` UI scale.
+* **Unattended APT Auto-Updates:** Official ARM64 APT repository + `unattended-upgrades` + a smart `DPkg::Post-Invoke` hook that reapplies patches and restarts the service **only** when the `cursor` package actually upgrades.
+* **Optional Terminal Wayland Launch:** Includes [`wayland-electron-proxy.py`](scripts/wayland-electron-proxy.py) to run `grok-build` directly from Terminal without pointer offset.
 
 ---
 
-## Arquitectura del Sistema
+## Why This Architecture Differs from `vscode-googlebookos`
+
+In [`vscode-googlebookos`](https://github.com/Oft3r/vscode-googlebookos), the Android APK connects to VS Code's built-in `code-tunnel serve-web` web server. Empirical inspection of the official **Grok Build (`cursor_3.32.24_arm64.deb`, Nov 30, 2026)** package and live testing revealed **three hard platform constraints** that drove this dedicated architecture:
+
+1. **Grok Build / Cursor removed `serve-web`:**
+   * Its `/usr/share/cursor/bin/cursor-tunnel` binary no longer ships a `serve-web` subcommand (only `tunnel`, `ext`, `status`, `version`, `update`, `help`).
+   * Its official CDN (`cursor.blob.core.windows.net/remote-releases/<commit>/vscode-reh-web-linux-arm64.tar.gz`) returns **`HTTP 404`**; only `vscode-reh-linux-arm64.tar.gz` (headless Remote-SSH server, no browser UI) is published.
+   * All proprietary AI features (Tab autocomplete, Composer, and the rewritten *Agents Window* under `out/vs/glass/`) are compiled into the desktop Electron client rather than a standalone web workbench.
+2. **Limitations of GooglebookOS's Terminal Wayland bridge (`sommelier` / `ANDROID-WL-1`):**
+   * **Tied to the Terminal app:** When Terminal is minimized, `sommelier` windows do not pop to the foreground as independent Android app windows.
+   * **Broken 2nd-window switching (Agents Window):** Grok Build separates the **Editor** (`window1`) and **Agents Window** (`window2`) into two top-level windows. GooglebookOS's `sommelier` bridge fails to reliably raise/focus the second top-level window when toggling between Editor and Agents mode.
+   * **CSD shadow pointer offset:** `ANDROID-WL-1` advertises only 7 basic Wayland globals (no `zxdg_decoration_manager_v1`) and does not offset pointer events by Electron's `(16, 10)` client-side drop-shadow `xdg_surface.set_window_geometry` margins.
+3. **Unified Solution (`Xtigervnc :1` + `Openbox` + `HiDpiRFB` + WebView APK):**
+   * Running the real ARM64 Grok Build desktop binary on an isolated X11 display (`:1`) managed by **Openbox** and streaming over local loopback (`127.0.0.1`, `< 1 ms` latency) to the APK's fullscreen `WebView` solves Terminal independence, instant **Editor ↔ Agents Window** switching, single window chrome, native pointer tracking, and clipboard sync simultaneously.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart LR
     subgraph Android["Android Host (GooglebookOS)"]
         APK["Grok Build APK (com.oft3r.grokbuild) - WebView + Auto-Wake VM"]
         Clip["AndroidClipboardBridge (ClipboardManager)"]
-        Browser["Navegador de Android (Sign In / Enlaces externos)"]
+        Browser["Android System Browser (Sign-In / External Links)"]
     end
 
     subgraph VM["Linux Terminal VM (Debian 13 ARM64)"]
         NoVNC["grok-novnc.service (:18086) - websockify + HiDpiRFB"]
         VNC["grok-desktop.service (:5901) - Xtigervnc :1 (60fps, CompareFB)"]
-        WM["Openbox WM (sin bordes, auto-maximizado, foco multi-ventana)"]
+        WM["Openbox WM (Borderless, Auto-Maximized, Multi-Window Focus)"]
         Sync["vncconfig + autocutsel (CLIPBOARD / PRIMARY)"]
-        Grok["Grok Build ARM64 (Electron X11, scale 1.15x)"]
-        EdWin["Ventana 1: Editor"]
-        AgWin["Ventana 2: Agents Window (glass)"]
+        Grok["Grok Build ARM64 (Electron X11, 1.15x scale)"]
+        EdWin["Window 1: Editor"]
+        AgWin["Window 2: Agents Window (glass)"]
         URLFwd["url_forwarder.desktop (xdg-open)"]
     end
 
     APK -- "HTTP / WebSocket (:18086)" --> NoVNC
     APK <--> Clip
-    Clip <-- "JS bridge (Ctrl+C / Ctrl+V)" --> NoVNC
-    NoVNC -- "RFB loopback (:5901)" --> VNC
+    Clip <-- "JS Bridge (Ctrl+C / Ctrl+V)" --> NoVNC
+    NoVNC -- "RFB Loopback (:5901)" --> VNC
     VNC <--> WM
     VNC <--> Sync
     WM --> Grok
@@ -69,84 +69,84 @@ flowchart LR
 
 ---
 
-## Flujo de Arranque, Auto-Wake y Operación
+## Startup, Auto-Wake & Runtime Flow
 
 ```mermaid
 flowchart TD
-    Start["Usuario toca el icono Grok Build en Android"] --> Check{"HTTP GET localhost:18086 responde?"}
-    Check -- "Si (200..499)" --> Ready["Estado READY: WebView carga http://localhost:18086/"]
-    Check -- "No (VM dormida)" --> Wake["AndroidVmStarter despierta com.android.virtualization.terminal"]
-    Wake --> Poll["Estado WAKING_VM: sondea cada 1s (hasta 40 intentos)"]
-    Poll --> BootVM["VM inicia grok-desktop.service y grok-novnc.service"]
-    BootVM --> Reachable{"localhost:18086 listo?"}
+    Start["User taps Grok Build icon in Android app drawer"] --> Check{"HTTP GET localhost:18086 reachable?"}
+    Check -- "Yes (200..499)" --> Ready["State READY: WebView loads http://localhost:18086/"]
+    Check -- "No (VM asleep)" --> Wake["AndroidVmStarter wakes com.android.virtualization.terminal"]
+    Wake --> Poll["State WAKING_VM: polls every 1s (up to 40 attempts)"]
+    Poll --> BootVM["VM boots grok-desktop.service and grok-novnc.service"]
+    BootVM --> Reachable{"localhost:18086 ready?"}
     Reachable -- "No" --> Poll
-    Reachable -- "Si" --> Front["bringLauncherToFront() oculta Terminal y muestra Grok Build"]
+    Reachable -- "Yes" --> Front["bringLauncherToFront() hides Terminal and surfaces Grok Build"]
     Front --> Ready
-    Reachable -- "Timeout (40 intentos)" --> Timeout["Pantalla TIMEOUT con botones Reintentar y Abrir Terminal"]
-    Ready --> WS["HiDpiRFB conecta a ws://localhost:18086/websockify"]
-    WS --> Resize["Solicita resolucion fisica limitada a 1.25x (ej. 1600x876)"]
-    Resize --> NativeCursor["Desactiva cursor falso de noVNC y usa puntero nativo de GooglebookOS"]
-    NativeCursor --> Run["Usuario trabaja en Editor, Modo Agente y dialogos con portapapeles sincronizado"]
+    Reachable -- "Timeout (40 attempts)" --> Timeout["TIMEOUT screen with Retry and Open Terminal actions"]
+    Ready --> WS["HiDpiRFB connects to ws://localhost:18086/websockify"]
+    WS --> Resize["Requests physical resolution capped at 1.25x (e.g. 1600x876)"]
+    Resize --> NativeCursor["Disables noVNC fallback cursor; keeps native GooglebookOS pointer"]
+    NativeCursor --> Run["User switches freely between Editor, Agents Window, and dialogs with synced clipboard"]
 ```
 
 ---
 
-## Flujo de Auto-Actualizaciones Desatendidas (APT)
+## Unattended Auto-Update Pipeline (APT)
 
 ```mermaid
 flowchart LR
     Timer["apt-daily-upgrade.timer"] --> UA["unattended-upgrades (site=downloads.cursor.com)"]
-    UA --> Dpkg["Actualiza paquete cursor (ARM64)"]
+    UA --> Dpkg["Upgrades cursor (ARM64) package"]
     Dpkg --> Hook["DPkg::Post-Invoke (99cursor-wayland-fix)"]
     Hook --> Script["/usr/local/sbin/cursor-wayland-fix.sh"]
-    Script --> Changed{"Se sobrescribio /usr/share/cursor/bin/cursor?"}
-    Changed -- "No (fue otro paquete APT)" --> Noop["Sale sin interrumpir Grok Build"]
-    Changed -- "Si (actualizacion de Grok Build)" --> Patch["Re-aplica flags Wayland/proxy y reinicia grok-desktop.service"]
-    Patch --> Reconnect["noVNC reconecta automaticamente en 1s sin reinstalar el APK"]
+    Script --> Changed{"Was /usr/share/cursor/bin/cursor overwritten?"}
+    Changed -- "No (unrelated APT package)" --> Noop["Exits cleanly without interrupting Grok Build"]
+    Changed -- "Yes (Grok Build upgraded)" --> Patch["Re-applies Wayland/proxy flags and restarts grok-desktop.service"]
+    Patch --> Reconnect["noVNC auto-reconnects in 1s — no APK reinstall needed"]
 ```
 
 ---
 
-## Estructura del Repositorio
+## Repository Structure
 
 ```text
 .
-├── README.md                                  # Documentación técnica completa
-├── GrokBuild-debug.apk                        # APK v2 listo para instalar (com.oft3r.grokbuild)
+├── README.md                                  # Complete technical documentation
+├── GrokBuild-debug.apk                        # Ready-to-install Android APK (com.oft3r.grokbuild)
 ├── scripts/
-│   ├── setup-vm.sh                            # Instalador automatizado completo para Debian 13 ARM64
-│   ├── grok-desktop-session.sh                # Sesión Xtigervnc :1 + Openbox + autocutsel + watchdog Grok Build
-│   ├── openbox-rc.xml                         # Reglas de Openbox (sin bordes, maximizado, foco multi-ventana)
-│   ├── grok-novnc-index.html                  # Cliente HiDpiRFB personalizado (puntero nativo + portapapeles)
-│   └── wayland-electron-proxy.py              # Proxy Wayland para corregir desfase (16,10) al lanzar desde Terminal
-└── app/                                       # Código fuente Android / Kotlin / Jetpack Compose
-    ├── build.gradle.kts                       # Configuración Gradle (targetSdk 36, archivesName = GrokBuild)
+│   ├── setup-vm.sh                            # Automated end-to-end setup script for Debian 13 ARM64
+│   ├── grok-desktop-session.sh                # Xtigervnc :1 + Openbox + autocutsel + Grok Build watchdog
+│   ├── openbox-rc.xml                         # Borderless, auto-maximizing, multi-window Openbox rules
+│   ├── grok-novnc-index.html                  # Custom HiDpiRFB client (native pointer + clipboard bridge)
+│   └── wayland-electron-proxy.py              # Wayland proxy fixing (16,10) CSD pointer offset for CLI launch
+└── app/                                       # Android / Kotlin / Jetpack Compose source project
+    ├── build.gradle.kts                       # Gradle config (targetSdk 36, archivesName = GrokBuild)
     └── src/
         ├── main/
-        │   ├── AndroidManifest.xml            # Permisos mínimos (INTERNET + queries Terminal)
+        │   ├── AndroidManifest.xml            # Minimal permissions (INTERNET + Terminal queries)
         │   ├── res/
-        │   │   ├── drawable/                  # Icono vectorial adaptativo de Grok Build
+        │   │   ├── drawable/                  # Custom adaptive vector icon for Grok Build
         │   │   ├── mipmap-anydpi-v26/         # ic_launcher.xml / ic_launcher_round.xml
-        │   │   └── values/strings.xml         # Nombre de la app ("Grok Build")
+        │   │   └── values/strings.xml         # App label ("Grok Build")
         │   └── java/com/oft3r/grokbuild/
-        │       ├── MainActivity.kt            # WebView edge-to-edge + AndroidClipboardBridge + Auto-Wake
-        │       ├── GrokLauncherViewModel.kt   # Máquina de estados MVVM (CHECKING/WAKING_VM/READY/TIMEOUT)
-        │       └── GrokLauncherModels.kt      # Contratos e implementación HttpServerProbe
+        │       ├── MainActivity.kt            # Fullscreen WebView + AndroidClipboardBridge + Auto-Wake
+        │       ├── GrokLauncherViewModel.kt   # Pure JVM-testable MVVM state machine
+        │       └── GrokLauncherModels.kt      # Interfaces, UI state & HttpServerProbe
         └── test/java/com/oft3r/grokbuild/
-            ├── GrokLauncherViewModelTest.kt   # Tests unitarios JVM de la máquina de estados
-            ├── HttpGrokLauncherClientTest.kt  # Tests de integración HTTP real con ServerSocket
-            └── GrokLauncherScreenRobolectricTest.kt # Tests headless de UI Compose con Robolectric
+            ├── GrokLauncherViewModelTest.kt   # JVM unit tests for connection & wake state machine
+            ├── HttpGrokLauncherClientTest.kt  # Live ServerSocket integration tests for HttpServerProbe
+            └── GrokLauncherScreenRobolectricTest.kt # Headless Compose UI tests via Robolectric
 ```
 
 ---
 
-## Desglose Técnico Paso a Paso
+## Step-by-Step Technical Breakdown
 
-### Paso 1: Repositorio APT Oficial ARM64 de Grok Build (`cursor`)
+### Step 1: Official ARM64 APT Repository for Grok Build (`cursor`)
 
-En GooglebookOS, la VM de desarrollo ejecuta **Debian 13 (`trixie`) ARM64**. Grok Build mantiene su repositorio APT oficial con soporte `arm64`:
+GooglebookOS runs a **Debian 13 (`trixie`) ARM64** Linux development VM. Grok Build publishes official `arm64` packages through Anysphere's APT repository:
 
-1. Instala dependencias y la llave GPG oficial de Anysphere:
+1. Install prerequisites and the official Anysphere GPG signing key:
    ```bash
    sudo apt-get update
    sudo apt-get install -y gpg wget curl apt-transport-https unattended-upgrades python3 \
@@ -156,7 +156,7 @@ En GooglebookOS, la VM de desarrollo ejecuta **Debian 13 (`trixie`) ARM64**. Gro
    sudo install -D -o root -g root -m 644 /tmp/anysphere.gpg /usr/share/keyrings/anysphere.gpg
    rm -f /tmp/anysphere.gpg
    ```
-2. Crea la fuente APT en formato DEB822 (`/etc/apt/sources.list.d/cursor.sources`) e instala:
+2. Configure the DEB822 APT source (`/etc/apt/sources.list.d/cursor.sources`) and install:
    ```bash
    sudo tee /etc/apt/sources.list.d/cursor.sources >/dev/null << 'EOF'
    Types: deb
@@ -170,119 +170,119 @@ En GooglebookOS, la VM de desarrollo ejecuta **Debian 13 (`trixie`) ARM64**. Gro
    sudo apt-get update
    sudo apt-get install -y cursor
    ```
-   Esto instala `/usr/share/cursor/cursor` y enlaza `/usr/bin/grok-build` y `/usr/bin/cursor`.
+   This installs `/usr/share/cursor/cursor` along with `/usr/bin/grok-build` and `/usr/bin/cursor`.
 
 ---
 
-### Paso 2: Sesión Headless X11 con Openbox sin bordes (`grok-desktop-session.sh`)
+### Step 2: Dedicated Borderless X11 Desktop Session (`grok-desktop-session.sh`)
 
-Para que **Editor** y **Modo Agente** convivan y cambien el foco al instante sin bordes duplicados:
+To guarantee seamless switching between **Editor** and **Agents Window** with zero outer Linux window borders:
 
-* **`Xtigervnc :1`** corre aislado en `127.0.0.1:5901` (sin interferir con Weston `:0`) con:
-  * `-AcceptSetDesktopSize=1` (redimensionado dinámico RANDR al cambiar el tamaño de la ventana Android).
-  * `-FrameRate 60 -CompareFB 1` (hasta 60 actualizaciones/s enviando solo las franjas modificadas).
+* **`Xtigervnc :1`** runs isolated on `127.0.0.1:5901` (never colliding with Weston on `:0`) with:
+  * `-AcceptSetDesktopSize=1` for instant RANDR dynamic resizing whenever the Android APK window is resized or maximized.
+  * `-FrameRate 60 -CompareFB 1` for up to 60 updates/sec while skipping unchanged screen bands.
   * `-AlwaysShared -SecurityTypes None -localhost yes`.
-* **Openbox (`~/.config/grok-openbox/rc.xml`)** aplica reglas explícitas:
-  * Ventanas normales (`class="Cursor"`): `<decor>no</decor>`, `<maximized>yes</maximized>`, `<focus>yes</focus>`.
-  * Diálogos (`type="dialog"`): centrados automáticamente y en capa superior (`<layer>above</layer>`).
-  * `<raiseOnFocus>yes</raiseOnFocus>` y `<focusNew>yes</focusNew>` garantizan que pulsar **Modo Agente** o **Editor** eleve la ventana destino de inmediato.
-* **`vncconfig -nowin` + `autocutsel`** mantienen sincronizados `CLIPBOARD`, `PRIMARY` y el canal RFB del portapapeles.
-* **Watchdog de Grok Build:** Lanza `/usr/share/cursor/cursor --ozone-platform=x11 --disable-gpu --password-store=basic --force-device-scale-factor=1.15 --wait` y lo relanza automáticamente si se cierra el proceso, evitando pantallas negras vacías.
+* **Openbox (`~/.config/grok-openbox/rc.xml`)** enforces clean app-like window rules:
+  * Normal windows (`class="Cursor"`): `<decor>no</decor>`, `<maximized>yes</maximized>`, `<focus>yes</focus>`.
+  * Dialogs (`type="dialog"`): centered automatically on top (`<layer>above</layer>`).
+  * `<raiseOnFocus>yes</raiseOnFocus>` and `<focusNew>yes</focusNew>` ensure clicking **Agents** or **Editor** immediately raises and focuses the target window.
+* **`vncconfig -nowin` + `autocutsel`** keep X11 `CLIPBOARD`, `PRIMARY`, and the RFB clipboard channel synchronized.
+* **Grok Build Watchdog:** Launches `/usr/share/cursor/cursor --ozone-platform=x11 --disable-gpu --password-store=basic --force-device-scale-factor=1.15 --wait` and automatically restarts it if exited, preventing blank screens.
 
 ---
 
-### Paso 3: Cliente `noVNC` Personalizado (`HiDpiRFB` + Puntero Nativo + Fluidez)
+### Step 3: Custom `noVNC` Client (`HiDpiRFB` + Native Pointer + Performance Tuning)
 
-En lugar de usar la interfaz estándar de `noVNC` (que muestra barras laterales y activa un cursor *fallback* defectuoso en pantallas táctiles), servimos [`scripts/grok-novnc-index.html`](scripts/grok-novnc-index.html) en `/usr/local/share/grok-novnc/index.html`:
+Instead of `noVNC`'s default UI (which adds sidebars and triggers a broken touch-fallback cursor on Android WebView), [`scripts/grok-novnc-index.html`](scripts/grok-novnc-index.html) is served at `/usr/local/share/grok-novnc/index.html`:
 
-1. **Puntero nativo de GooglebookOS:**
-   * En dispositivos táctiles (`navigator.maxTouchPoints > 0`), `noVNC` ponía `cursor: none` y dibujaba un `<canvas>` de cursor propio que se congelaba tras el primer clic en Android WebView.
-   * Nuestra subclase `HiDpiRFB` desacopla `this._cursor.detach()`, lo reemplaza por un *no-op* y fija `cursor: default !important`, mientras mantiene negociado `pseudoEncodingCursor` con `Xtigervnc` (para que X11 tampoco dibuje un segundo cursor en el video).
-   * Además escucha `pointerup`, `pointercancel`, `blur` y `pointermove` para llamar a `releaseCapture()` si la capa `#noVNC_mouse_capture_elem` quedara atrapada.
-2. **Fluidez y nitidez balanceadas:**
-   * En pantallas QHD+ (`2560 × 1600`, `devicePixelRatio = 2`), pedir `2x` sin compresión generaba fotogramas de `2560 × 1402` (~14.4 MB/frame), provocando efecto diapositivas.
-   * `HiDpiRFB` limita el multiplicador a **`1.25x`** (`~1600 × 876`, **61% menos píxeles**), usa compresión **zlib sin pérdida** para texto/UI (`compressionLevel = 2`, `qualityLevel = 7`) y empareja la escala interna de Grok Build en **`1.15x`**.
-3. **Portapapeles bidireccional:**
-   * Evento `clipboard` de `noVNC` → llama a `window.AndroidClipboard.writeText(text)`.
-   * Al enfocar la ventana o pulsar `Ctrl+V` → lee `window.AndroidClipboard.readText()` y lo inyecta con `rfb.clipboardPasteFrom(txt)`.
-
----
-
-### Paso 4: Servicios `systemd` Persistentes
-
-1. **`/etc/systemd/system/grok-desktop.service`:** Ejecuta `/usr/local/bin/grok-desktop-session.sh` al arrancar la VM (`GROK_SCALE_FACTOR=1.15`).
-2. **`/etc/systemd/system/grok-novnc.service`:** Ejecuta `websockify --web=/usr/local/share/grok-novnc 0.0.0.0:18086 127.0.0.1:5901` y depende de `grok-desktop.service`.
+1. **Native GooglebookOS Pointer:**
+   * On touchscreen laptops (`navigator.maxTouchPoints > 0`), `noVNC`'s `cursor.js` sets `cursor: none` (hiding the Android system pointer) and draws a software `<canvas>` cursor that freezes after the first click in Android WebView.
+   * `HiDpiRFB` calls `this._cursor.detach()`, replaces `this._cursor` with a no-op, and enforces `cursor: default !important` while keeping `pseudoEncodingCursor` negotiated so `Xtigervnc` does not paint a duplicate cursor into the stream either.
+   * Global `pointerup`, `pointercancel`, `blur`, and idle `pointermove` listeners call `releaseCapture()` so `#noVNC_mouse_capture_elem` never stays stuck.
+2. **Smooth Refresh & Crisp Text:**
+   * On QHD+ (`2560 × 1600`, `devicePixelRatio = 2`) screens, requesting full `2x` uncompressed frames pushed `2560 × 1402` (~14.4 MB/frame) through software rendering, causing slide-show stuttering.
+   * `HiDpiRFB` caps the remote framebuffer multiplier to **`1.25x`** (`~1600 × 876`, **61% fewer pixels**), enables lossless zlib Tight compression (`compressionLevel = 2`, `qualityLevel = 7`), and pairs it with Electron's **`1.15x`** scale factor.
+3. **Bi-Directional Clipboard Sync:**
+   * Remote `clipboard` event → invokes `window.AndroidClipboard.writeText(text)`.
+   * Window focus or `Ctrl+V` → reads `window.AndroidClipboard.readText()` and pushes it via `rfb.clipboardPasteFrom(txt)`.
 
 ---
 
-### Paso 5: Sesión Persistente y Barra de Ventana Única
+### Step 4: Persistent `systemd` Services
 
-* **`~/.cursor/argv.json`:** Define `"password-store": "basic"` para conservar los tokens de sesión sin requerir GNOME Keyring en la VM headless.
-* **`~/.config/Cursor/User/settings.json`:** Define `"window.controlsStyle": "hidden"`, lo cual apaga los botones internos `-`, `□`, `×` tanto en el Editor como en la *Agents Window* (`workbench.glass.main.js`).
-* **Inicio de sesión web (OAuth):** La VM usa `url_forwarder.desktop` como navegador predeterminado, reenviando automáticamente cualquier URL externa de login al navegador de Android.
-
----
-
-### Paso 6: Aplicación Nativa Android (`com.oft3r.grokbuild`, `GrokBuild-debug.apk` v2)
-
-Construida con Kotlin, Jetpack Compose, arquitectura MVVM y pruebas unitarias/Robolectric (TDD):
-
-* **`GrokLauncherViewModel`:** Sondea `http://localhost:18086/`. Si la VM está dormida, dispara el Intent a `com.android.virtualization.terminal`, sondea hasta que `:18086` responde, cambia al estado `READY` y llama a `bringLauncherToFront()` para devolver a Grok Build al frente.
-* **`MainActivity`:** Renderiza el `WebView` edge-to-edge con aceleración de hardware, `LOAD_NO_CACHE` (los ajustes en `index.html` aplican sin reinstalar el APK), `AndroidClipboardBridge` sincronizado en `onResume` y `onWindowFocusChanged`, apertura de URLs externas en el navegador de Android y botón Atrás mapeado a `moveTaskToBack(true)`.
-* **Cumplimiento AOSP / Play Protect:** `minSdk = 26`, `targetSdk = 36`, soporte `arm64-v8a`, `android:exported="true"` explícito y únicamente permiso `INTERNET`.
+1. **`/etc/systemd/system/grok-desktop.service`:** Starts `/usr/local/bin/grok-desktop-session.sh` on boot (`GROK_SCALE_FACTOR=1.15`).
+2. **`/etc/systemd/system/grok-novnc.service`:** Runs `websockify --web=/usr/local/share/grok-novnc 0.0.0.0:18086 127.0.0.1:5901` (`Requires=grok-desktop.service`).
 
 ---
 
-### Paso 7: Lanzamiento Opcional desde Terminal por Wayland (`wayland-electron-proxy.py`)
+### Step 5: Persistent Login & Single Window Bar
 
-Si además deseas lanzar `grok-build` directamente desde la app Terminal por Wayland:
-
-* [`scripts/wayland-electron-proxy.py`](scripts/wayland-electron-proxy.py) corre como servicio de usuario (`wayland-electron-proxy.service`) escuchando en `$XDG_RUNTIME_DIR/wayland-electron-0` y reenviando 1:1 hacia `wayland-proxy-0` (`sommelier`).
-* En los eventos `xdg_toplevel::configure` (servidor → cliente), inyecta el estado `XDG_TOPLEVEL_STATE_MAXIMIZED (1)` para que Electron elimine los márgenes de sombra invisibles `(16, 10, 16, 32)` y reporte **`set_window_geometry(0, 0, W, H)`** exacto, logrando puntero 1:1 también en Wayland.
-* Los scripts `/usr/share/cursor/bin/grok-build` y `/usr/share/cursor/bin/cursor` seleccionan `wayland-electron-0` automáticamente.
+* **`~/.cursor/argv.json`:** Sets `"password-store": "basic"` so authentication tokens persist across VM reboots without an unlocked GNOME Keyring daemon.
+* **`~/.config/Cursor/User/settings.json`:** Sets `"window.controlsStyle": "hidden"`, removing duplicate `-`, `□`, `×` buttons from both the Editor and the rewritten Agents Window (`workbench.glass.main.js`).
+* **OAuth / Sign-In:** GooglebookOS's VM routes `xdg-open` through `url_forwarder.desktop`, opening login URLs directly in Android's system browser.
 
 ---
 
-### Paso 8: Actualizaciones Automáticas y Hook Inteligente
+### Step 6: Native Android App (`com.oft3r.grokbuild`, `GrokBuild-debug.apk`)
 
-* `/etc/apt/apt.conf.d/51unattended-upgrades-cursor` autoriza `"site=downloads.cursor.com";`.
-* `/etc/apt/apt.conf.d/99cursor-wayland-fix` invoca `/usr/local/sbin/cursor-wayland-fix.sh` tras cada operación de `dpkg`.
-* El script usa una bandera `UPDATED=1` para **reiniciar `grok-desktop.service` exclusivamente cuando el paquete `cursor` fue actualizado**, sin interrumpir tu sesión al instalar otros paquetes con `apt`.
+Built with Kotlin, Jetpack Compose, MVVM, and Test-Driven Development (TDD):
 
----
-
-### Paso 9: Ajuste Fino de Rendimiento vs. Nitidez (Opcional)
-
-Puedes ajustar la relación entre fluidez y nitidez en segundos (sin recompilar el APK):
-
-* **Máxima fluidez (aún más FPS):** En `/usr/local/share/grok-novnc/index.html`, cambia el tope `1.25` en `const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 1.25);` a `1.0`, y ajusta `GROK_SCALE_FACTOR=1.0` en `/etc/systemd/system/grok-desktop.service` (`sudo systemctl daemon-reload && sudo systemctl restart grok-desktop.service`).
-* **Más nitidez Retina:** Sube el tope de `dpr` a `1.5` y `GROK_SCALE_FACTOR=1.3`.
-* **Zoom rápido dentro del editor:** Usa `Ctrl` + `+` / `Ctrl` + `-` directamente dentro de Grok Build.
+* **`GrokLauncherViewModel`:** Probes `http://localhost:18086/`. If unreachable, wakes `com.android.virtualization.terminal` in the background, polls until reachable, transitions to `READY`, and calls `bringLauncherToFront()` to conceal Terminal behind Grok Build.
+* **`MainActivity`:** Hosts a hardware-accelerated edge-to-edge `WebView` with `LOAD_NO_CACHE` (so tuning `/usr/local/share/grok-novnc/index.html` takes effect immediately without reinstalling the APK), `AndroidClipboardBridge` synced on focus/resume, external URL forwarding via `Intent.ACTION_VIEW`, and Back mapped to `moveTaskToBack(true)`.
+* **AOSP & Play Protect Compliance:** `minSdk = 26`, `targetSdk = 36`, 64-bit `arm64-v8a` support, explicit `android:exported="true"`, and minimal permissions (`INTERNET` only).
 
 ---
 
-## Instalación Rápida (Automatizada)
+### Step 7: Optional Native Wayland Launch from Terminal (`wayland-electron-proxy.py`)
 
-1. Ejecuta el script de instalación dentro de la Terminal VM de GooglebookOS:
+If you also want to run `grok-build` directly from the Terminal app over Wayland:
+
+* [`scripts/wayland-electron-proxy.py`](scripts/wayland-electron-proxy.py) runs as a systemd user service (`wayland-electron-proxy.service`) on `$XDG_RUNTIME_DIR/wayland-electron-0`, forwarding 1:1 to `wayland-proxy-0` (`sommelier`).
+* On server → client `xdg_toplevel::configure` events, it injects `XDG_TOPLEVEL_STATE_MAXIMIZED (1)` so Electron drops its `(16, 10, 16, 32)` invisible CSD shadow margins and emits **`set_window_geometry(0, 0, W, H)`**, achieving exact 1:1 pointer alignment on Wayland too.
+* `/usr/share/cursor/bin/grok-build` and `/usr/share/cursor/bin/cursor` automatically select `wayland-electron-0` when present.
+
+---
+
+### Step 8: Unattended Updates & Smart Post-Invoke Hook
+
+* `/etc/apt/apt.conf.d/51unattended-upgrades-cursor` whitelists `"site=downloads.cursor.com";`.
+* `/etc/apt/apt.conf.d/99cursor-wayland-fix` invokes `/usr/local/sbin/cursor-wayland-fix.sh` via `DPkg::Post-Invoke`.
+* The script tracks `UPDATED=1` so **`grok-desktop.service` only restarts when `cursor` itself was upgraded** — installing unrelated APT packages never interrupts your active Grok Build session.
+
+---
+
+### Step 9: Fine-Tuning Fluidity vs. Sharpness (Optional)
+
+You can trade between higher FPS and higher Retina pixel density in seconds (no APK rebuild required):
+
+* **Maximum FPS:** In `/usr/local/share/grok-novnc/index.html`, change the `1.25` cap in `const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 1.25);` to `1.0`, and set `GROK_SCALE_FACTOR=1.0` in `/etc/systemd/system/grok-desktop.service` (`sudo systemctl daemon-reload && sudo systemctl restart grok-desktop.service`).
+* **Higher Retina Sharpness:** Raise the `dpr` cap to `1.5` and set `GROK_SCALE_FACTOR=1.3`.
+* **Quick UI Zoom:** Press `Ctrl` + `+` or `Ctrl` + `-` directly inside Grok Build.
+
+---
+
+## Quick Installation (Automated)
+
+1. Run the setup script inside the GooglebookOS Linux Terminal VM:
    ```bash
    chmod +x scripts/setup-vm.sh
    ./scripts/setup-vm.sh
    ```
-2. Instala [`GrokBuild-debug.apk`](GrokBuild-debug.apk) desde la app **Archivos (Files)** de Android.
-3. Abre **Grok Build** desde el cajón de aplicaciones.
+2. Install [`GrokBuild-debug.apk`](GrokBuild-debug.apk) from the Android **Files** app.
+3. Open **Grok Build** from the Android app drawer.
 
 ---
 
-## Compilar y Probar el APK desde Código Fuente (VM ARM64)
+## Building & Testing the APK from Source (ARM64 VM)
 
-Redirigiendo la caché de Gradle al disco `ext4` nativo de la VM (evitando sobrecarga de `virtiofs` / Android FUSE) y usando `aapt2` nativo ARM64:
+Redirect Gradle caches to the VM's native `ext4` disk (avoiding `virtiofs` / Android FUSE lock overhead) using the native ARM64 `aapt2` binary:
 
 ```bash
 CACHE_DIR="$HOME/.cache/projects/$(basename "$PWD")-$(pwd -P | sha1sum | cut -c1-8)/gradle"
 
-# Ejecutar pruebas unitarias, de integración HTTP y UI Compose (Robolectric)
+# Run unit, HTTP integration, and headless Compose UI (Robolectric) tests
 ./gradlew testDebugUnitTest --project-cache-dir="$CACHE_DIR" --no-daemon
 
-# Compilar GrokBuild-debug.apk
+# Build GrokBuild-debug.apk
 ./gradlew assembleDebug --project-cache-dir="$CACHE_DIR" --no-daemon
 ```

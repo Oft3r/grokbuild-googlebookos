@@ -30,7 +30,7 @@ class GrokLauncherScreenRobolectricTest {
                 GrokBuildScreen(
                     uiState = GrokUiState(
                         connectionState = ConnectionState.WAKING_VM,
-                        statusMessage = "Iniciando el entorno Linux de Grok Build..."
+                        statusMessage = "Starting Linux environment and Grok Build..."
                     ),
                     onRetry = {},
                     onOpenTerminal = {},
@@ -40,7 +40,7 @@ class GrokLauncherScreenRobolectricTest {
         }
 
         composeTestRule.onNodeWithText("Grok Build").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Iniciando el entorno Linux de Grok Build...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Starting Linux environment and Grok Build...").assertIsDisplayed()
     }
 
     @Test
@@ -53,7 +53,7 @@ class GrokLauncherScreenRobolectricTest {
                 GrokBuildScreen(
                     uiState = GrokUiState(
                         connectionState = ConnectionState.TIMEOUT,
-                        statusMessage = "Grok Build tardó en responder."
+                        statusMessage = "Grok Build took too long to respond."
                     ),
                     onRetry = { retried = true },
                     onOpenTerminal = { openedTerminal = true },
@@ -62,8 +62,8 @@ class GrokLauncherScreenRobolectricTest {
             }
         }
 
-        composeTestRule.onNodeWithText("Reintentar ahora").performClick()
-        composeTestRule.onNodeWithText("Abrir Terminal").performClick()
+        composeTestRule.onNodeWithText("Retry now").performClick()
+        composeTestRule.onNodeWithText("Open Terminal").performClick()
 
         assertTrue(retried)
         assertTrue(openedTerminal)

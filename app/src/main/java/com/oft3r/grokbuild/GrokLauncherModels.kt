@@ -14,7 +14,7 @@ data class GrokUiState(
     val connectionState: ConnectionState = ConnectionState.CHECKING,
     val serverUrl: String = GrokEndpoints.DEFAULT_NOVNC_URL,
     val attemptCount: Int = 0,
-    val statusMessage: String = "Conectando con Grok Build..."
+    val statusMessage: String = "Connecting to Grok Build..."
 )
 
 interface ServerProbe {
