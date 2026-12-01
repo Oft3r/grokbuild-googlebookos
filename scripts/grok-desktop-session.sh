@@ -7,6 +7,7 @@ export USER="${USER:-droid}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
 export ELECTRON_OZONE_PLATFORM_HINT="x11"
+export GTK_THEME="Adwaita:dark"
 unset WAYLAND_DISPLAY
 
 SCALE_FACTOR="${GROK_SCALE_FACTOR:-1.15}"

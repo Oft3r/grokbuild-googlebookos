@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 class GrokLauncherViewModel(
     private val probe: ServerProbe,
     private val vmStarter: VmStarter,
+    private val deepLinkForwarder: DeepLinkForwarder = HttpDeepLinkForwarder(),
     private val serverUrl: String = GrokEndpoints.DEFAULT_NOVNC_URL,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val pollDelayMs: Long = 1000L,
@@ -25,6 +26,8 @@ class GrokLauncherViewModel(
     val uiState: StateFlow<GrokUiState> = _uiState.asStateFlow()
 
     private var connectionJob: Job? = null
+    @Volatile
+    private var pendingDeepLink: String? = null
 
     fun connectAndLaunch() {
         connectionJob?.cancel()
@@ -45,6 +48,7 @@ class GrokLauncherViewModel(
                         statusMessage = "Grok Build ready"
                     )
                 }
+                flushPendingDeepLink()
                 return@launch
             }
 
@@ -74,6 +78,7 @@ class GrokLauncherViewModel(
                     }
                     // Bring Grok Build APK back in front so Terminal stays hidden behind
                     vmStarter.bringLauncherToFront()
+                    flushPendingDeepLink()
                     return@launch
                 }
             }
@@ -87,7 +92,28 @@ class GrokLauncherViewModel(
         }
     }
 
+    fun onDeepLinkReceived(rawUrl: String?) {
+        if (!DeepLinkHelper.isSupportedDeepLink(rawUrl)) return
+        val url = rawUrl!!
+        if (_uiState.value.connectionState == ConnectionState.READY) {
+            viewModelScope.launch(ioDispatcher) {
+                deepLinkForwarder.forwardDeepLink(serverUrl, url)
+            }
+        } else {
+            pendingDeepLink = url
+            if (_uiState.value.connectionState == ConnectionState.TIMEOUT) {
+                connectAndLaunch()
+            }
+        }
+    }
+
     fun openTerminalManually() {
         vmStarter.startTerminalVm()
+    }
+
+    private suspend fun flushPendingDeepLink() {
+        val url = pendingDeepLink ?: return
+        pendingDeepLink = null
+        deepLinkForwarder.forwardDeepLink(serverUrl, url)
     }
 }

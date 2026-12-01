@@ -6,7 +6,8 @@ This repository contains the complete, in-depth technical guide, Debian 13 ARM64
 
 * **Native Android App Drawer App (`GrokBuild-debug.apk`):** Dedicated adaptive vector icon in the Android app drawer, taskbar, and Recents — no need to manually open Terminal or type commands.
 * **Automatic Linux VM Wakeup:** If the Debian Terminal VM is asleep, the APK wakes `com.android.virtualization.terminal` in the background, waits until Grok Build is reachable, and automatically brings itself back to the front.
-* **Full Multi-Window Support (Editor ↔ Agents Window):** Running inside a dedicated **Openbox + Xtigervnc** headless session enables instant focus switching between the **Editor** window, the rewritten **Agents Window (`workbench.glass.main.js`)**, and centered modal dialogs.
+* **Full Multi-Window & Dialog Support (Editor ↔ Agents Window + MCP OAuth):** Running inside a dedicated **Openbox + Xtigervnc** headless session enables instant focus switching between the **Editor** window, the rewritten **Agents Window (`workbench.glass.main.js`)**, and always-on-top centered dialogs. Built-in dark overlays (`files.simpleDialog.enable`, `window.dialogStyle: custom`), dark GTK3 styling, and `cursor://` / `grok-build://` deep-link forwarding make project opening and MCP OAuth flows work seamlessly between Android Chrome and Grok Build.
+* **CSWSH Security Gateway:** A lightweight Node.js local gateway ([`grok_web_bridge.js`](scripts/grok_web_bridge.js)) fronts internal `websockify` (`127.0.0.1:18087`), strictly rejecting external WebSocket `Origin` headers (blocking Cross-Site WebSocket Hijacking) while exposing a non-browser `POST /api/open-url` endpoint restricted exclusively to `cursor://` and `grok-build://` URIs.
 * **Single Native Window Bar:** Openbox strips all outer Linux window borders (`decor=no`, `maximized=yes`) and `"window.controlsStyle": "hidden"` disables Grok Build's internal minimize/maximize/close controls, leaving only Android's single native window bar.
 * **Native GooglebookOS System Pointer & 1:1 Accuracy:** Disables `noVNC`'s touch-fallback fake `<canvas>` cursor (which froze after clicks on touchscreen laptops) and eliminates Electron's `(16, 10)` Wayland CSD shadow pointer offset.
 * **Bi-Directional Android ↔ Grok Build Clipboard Bridge:** Custom JavaScript interface (`AndroidClipboardBridge`) paired with `autocutsel` / `vncconfig` for seamless `Ctrl+C` / `Ctrl+V` between Android apps and Grok Build.
@@ -44,9 +45,10 @@ flowchart LR
     end
 
     subgraph VM["Linux Terminal VM (Debian 13 ARM64)"]
-        NoVNC["grok-novnc.service (:18086) - websockify + HiDpiRFB"]
-        VNC["grok-desktop.service (:5901) - Xtigervnc :1 (60fps, CompareFB)"]
-        WM["Openbox WM (Borderless, Auto-Maximized, Multi-Window Focus)"]
+        Gateway["grok-web-bridge.service (:18086) - CSWSH Origin Guard + /api/open-url"]
+        NoVNC["grok-novnc.service (127.0.0.1:18087) - websockify + HiDpiRFB"]
+        VNC["grok-desktop.service (127.0.0.1:5901) - Xtigervnc :1 (60fps, CompareFB)"]
+        WM["Openbox WM (Borderless Main, Centered On-Top Dialogs)"]
         Sync["vncconfig + autocutsel (CLIPBOARD / PRIMARY)"]
         Grok["Grok Build ARM64 (Electron X11, 1.15x scale)"]
         EdWin["Window 1: Editor"]
@@ -54,9 +56,12 @@ flowchart LR
         URLFwd["url_forwarder.desktop (xdg-open)"]
     end
 
-    APK -- "HTTP / WebSocket (:18086)" --> NoVNC
+    APK -- "HTTP / WS + cursor:// (:18086)" --> Gateway
+    Browser -- "cursor:// OAuth Callback" --> APK
     APK <--> Clip
-    Clip <-- "JS Bridge (Ctrl+C / Ctrl+V)" --> NoVNC
+    Clip <-- "JS Bridge (Ctrl+C / Ctrl+V)" --> Gateway
+    Gateway -- "Verified Origin (:18087)" --> NoVNC
+    Gateway -- "--open-url (cursor://)" --> Grok
     NoVNC -- "RFB Loopback (:5901)" --> VNC
     VNC <--> WM
     VNC <--> Sync
@@ -118,6 +123,7 @@ flowchart LR
 │   ├── grok-desktop-session.sh                # Xtigervnc :1 + Openbox + autocutsel + Grok Build watchdog
 │   ├── openbox-rc.xml                         # Borderless, auto-maximizing, multi-window Openbox rules
 │   ├── grok-novnc-index.html                  # Custom HiDpiRFB client (native pointer + clipboard bridge)
+│   ├── grok_web_bridge.js                     # CSWSH Origin-validated proxy & cursor:// deep-link gateway
 │   └── wayland-electron-proxy.py              # Wayland proxy fixing (16,10) CSD pointer offset for CLI launch
 └── app/                                       # Android / Kotlin / Jetpack Compose source project
     ├── build.gradle.kts                       # Gradle config (targetSdk 36, archivesName = GrokBuild)
@@ -208,18 +214,22 @@ Instead of `noVNC`'s default UI (which adds sidebars and triggers a broken touch
 
 ---
 
-### Step 4: Persistent `systemd` Services
+### Step 4: Persistent `systemd` Services & CSWSH Security Gateway
 
 1. **`/etc/systemd/system/grok-desktop.service`:** Starts `/usr/local/bin/grok-desktop-session.sh` on boot (`GROK_SCALE_FACTOR=1.15`).
-2. **`/etc/systemd/system/grok-novnc.service`:** Runs `websockify --web=/usr/local/share/grok-novnc 0.0.0.0:18086 127.0.0.1:5901` (`Requires=grok-desktop.service`).
+2. **`/etc/systemd/system/grok-novnc.service`:** Runs `websockify --web=/usr/local/share/grok-novnc 127.0.0.1:18087 127.0.0.1:5901` (strictly bound to loopback).
+3. **`/etc/systemd/system/grok-web-bridge.service`:** Runs `/usr/local/bin/grok_web_bridge.js` on `0.0.0.0:18086`, rejecting WebSocket upgrades from non-localhost `Origin` headers (`HTTP 403`) to prevent Cross-Site WebSocket Hijacking (CSWSH), and exposing a non-browser `POST /api/open-url` handler strictly restricted to `cursor://` and `grok-build://` URIs.
 
 ---
 
-### Step 5: Persistent Login & Single Window Bar
+### Step 5: Persistent Login, Built-In Dark Dialogs & Single Window Bar
 
 * **`~/.cursor/argv.json`:** Sets `"password-store": "basic"` so authentication tokens persist across VM reboots without an unlocked GNOME Keyring daemon.
-* **`~/.config/Cursor/User/settings.json`:** Sets `"window.controlsStyle": "hidden"`, removing duplicate `-`, `□`, `×` buttons from both the Editor and the rewritten Agents Window (`workbench.glass.main.js`).
-* **OAuth / Sign-In:** GooglebookOS's VM routes `xdg-open` through `url_forwarder.desktop`, opening login URLs directly in Android's system browser.
+* **`~/.config/Cursor/User/settings.json`:**
+  * `"window.controlsStyle": "hidden"` removes duplicate `-`, `□`, `×` buttons from both the Editor and the rewritten Agents Window (`workbench.glass.main.js`).
+  * `"files.simpleDialog.enable": true` and `"window.dialogStyle": "custom"` replace external Linux GTK file pickers and alert boxes with Grok Build's built-in dark UI overlays.
+* **`~/.config/gtk-3.0/settings.ini` + `GTK_THEME=Adwaita:dark`:** Styles any fallback GTK dialog (such as the Agents Window folder picker) in dark mode, while Openbox (`type="dialog"` / `type="utility"`) keeps it centered on top (`<layer>above</layer>`).
+* **OAuth & MCP Callbacks (`cursor://`):** Outbound `https://` OAuth pages open in Android's system browser via `url_forwarder.desktop`; when Chrome redirects back to `cursor://anysphere.cursor-mcp/oauth/callback?...`, `GrokBuild-debug.apk` intercepts the intent and forwards it to `/api/open-url`, completing MCP OAuth directly inside Grok Build.
 
 ---
 

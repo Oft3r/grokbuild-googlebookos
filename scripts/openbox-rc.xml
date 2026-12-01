@@ -17,7 +17,7 @@
     <center>yes</center>
   </placement>
   <theme>
-    <name>Clearlooks</name>
+    <name>Onyx</name>
     <keepBorder>no</keepBorder>
     <animateIconify>no</animateIconify>
   </theme>
@@ -72,13 +72,17 @@
     </context>
   </mouse>
   <applications>
-    <application class="Cursor" type="normal">
+    <!-- Main Grok Build windows (Editor & Agents): borderless and maximized -->
+    <application class="cursor" type="normal">
       <decor>no</decor>
       <maximized>yes</maximized>
       <focus>yes</focus>
+      <layer>normal</layer>
     </application>
-    <application class="Cursor" type="dialog">
-      <decor>no</decor>
+    <!-- All dialogs, file pickers & popups: always centered and above main windows -->
+    <application type="dialog">
+      <decor>yes</decor>
+      <maximized>no</maximized>
       <position force="yes">
         <x>center</x>
         <y>center</y>
@@ -86,6 +90,17 @@
       <focus>yes</focus>
       <layer>above</layer>
     </application>
+    <application type="utility">
+      <decor>yes</decor>
+      <maximized>no</maximized>
+      <position force="yes">
+        <x>center</x>
+        <y>center</y>
+      </position>
+      <focus>yes</focus>
+      <layer>above</layer>
+    </application>
+    <!-- Fallback for other normal windows -->
     <application type="normal">
       <decor>no</decor>
       <maximized>yes</maximized>

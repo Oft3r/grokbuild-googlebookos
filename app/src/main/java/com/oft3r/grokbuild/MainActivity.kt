@@ -128,7 +128,8 @@ class MainActivity : ComponentActivity() {
 
         viewModel = GrokLauncherViewModel(
             probe = HttpServerProbe(),
-            vmStarter = AndroidVmStarter(applicationContext)
+            vmStarter = AndroidVmStarter(applicationContext),
+            deepLinkForwarder = HttpDeepLinkForwarder()
         )
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -137,6 +138,7 @@ class MainActivity : ComponentActivity() {
             }
         })
 
+        viewModel.onDeepLinkReceived(intent?.dataString)
         viewModel.connectAndLaunch()
 
         setContent {
@@ -150,6 +152,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.onDeepLinkReceived(intent.dataString)
     }
 
     override fun onResume() {

@@ -130,4 +130,50 @@ class GrokLauncherViewModelTest {
         viewModel.openTerminalManually()
         assertTrue(opened)
     }
+
+    @Test
+    fun `deep links are queued until READY and forwarded once reachable, ignoring non-cursor URLs`() = runTest {
+        var calls = 0
+        val forwarded = mutableListOf<String>()
+        val probe = object : ServerProbe {
+            override suspend fun isServerReachable(url: String): Boolean {
+                calls++
+                return calls >= 2
+            }
+        }
+        val starter = object : VmStarter {
+            override fun startTerminalVm(): Boolean = true
+        }
+        val forwarder = object : DeepLinkForwarder {
+            override suspend fun forwardDeepLink(baseUrl: String, deepLinkUrl: String): Boolean {
+                forwarded.add(deepLinkUrl)
+                return true
+            }
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val viewModel = GrokLauncherViewModel(
+            probe = probe,
+            vmStarter = starter,
+            deepLinkForwarder = forwarder,
+            ioDispatcher = dispatcher,
+            pollDelayMs = 100L,
+            maxAttempts = 5
+        )
+
+        // Unsupported external URL must be ignored
+        viewModel.onDeepLinkReceived("https://evil.example.com/callback")
+        // MCP OAuth deep link received before READY is queued
+        viewModel.onDeepLinkReceived("cursor://anysphere.cursor-mcp/oauth/callback?code=abc&state=123")
+        viewModel.connectAndLaunch()
+        advanceTimeBy(150L)
+        runCurrent()
+
+        assertEquals(ConnectionState.READY, viewModel.uiState.value.connectionState)
+        assertEquals(listOf("cursor://anysphere.cursor-mcp/oauth/callback?code=abc&state=123"), forwarded)
+
+        // Deep link received while already READY is dispatched immediately
+        viewModel.onDeepLinkReceived("grok-build://anysphere.cursor-mcp/oauth/callback?code=xyz")
+        runCurrent()
+        assertEquals(2, forwarded.size)
+    }
 }
