@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Grok Build / Cursor isometric prism cube mark centered inside adaptive safe zone -->
+    <!-- Outer hexagon shadow facet (bottom-left) -->
+    <path
+        android:fillColor="#525866"
+        android:pathData="M54,23 L27,38.5 L27,69.5 L54,85 L54,54 Z" />
+    <!-- Outer right facet -->
+    <path
+        android:fillColor="#8C93A3"
+        android:pathData="M54,23 L81,38.5 L81,69.5 L54,85 L54,54 Z" />
+    <!-- Bright top prism plane -->
+    <path
+        android:fillColor="#F4F6FA"
+        android:pathData="M54,23 L81,38.5 L54,54 L27,38.5 Z" />
+    <!-- Iconic diagonal cursor wedge cutout/highlight -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,54 L81,38.5 L67.5,77.2 L54,54 Z" />
+    <!-- Deep obsidian core facet -->
+    <path
+        android:fillColor="#11131A"
+        android:pathData="M54,54 L27,69.5 L54,85 L67.5,77.2 Z" />
+</vector>

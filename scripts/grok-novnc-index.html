@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Grok Build</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0B0D12;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: default !important;
+    }
+    #screen, #screen *, #noVNC_mouse_capture_elem {
+      cursor: default !important;
+    }
+    #screen {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #0B0D12;
+      overflow: hidden;
+    }
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #0B0D12;
+      color: #C4CAD6;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      gap: 12px;
+      z-index: 10;
+      transition: opacity 0.2s ease;
+    }
+    #overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid rgba(230, 234, 242, 0.2);
+      border-top-color: #E6EAF2;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="screen"></div>
+  <div id="overlay">
+    <div class="spinner"></div>
+    <div id="status">Conectando con Grok Build...</div>
+  </div>
+
+  <script type="module">
+    import RFB from './core/rfb.js';
+    import { releaseCapture } from './core/util/events.js';
+
+    const screenEl = document.getElementById('screen');
+    const overlayEl = document.getElementById('overlay');
+    const statusEl = document.getElementById('status');
+
+    // HiDPI-aware RFB subclass:
+    // 1) Requests physical pixel resolution from Xtigervnc for crisp Retina rendering.
+    // 2) Disables noVNC's fake fallback <canvas> cursor & `cursor: none` so GooglebookOS's
+    //    native hardware OS pointer is ALWAYS visible and never freezes or duplicates.
+    class HiDpiRFB extends RFB {
+      constructor(target, url, options) {
+        super(target, url, options);
+        if (this._cursor && typeof this._cursor.detach === 'function') {
+          this._cursor.detach();
+        }
+        this._cursor = {
+          attach() {},
+          detach() {},
+          change() {},
+          clear() {},
+          move() {},
+        };
+        if (this._canvas) {
+          this._canvas.style.cursor = 'default';
+        }
+      }
+
+      _refreshCursor() {
+        if (this._canvas) {
+          this._canvas.style.cursor = 'default';
+        }
+      }
+
+      _requestRemoteResize() {
+        if (!this._resizeSession || this._viewOnly || !this._supportsSetDesktopSize) {
+          return;
+        }
+        if (this._pendingRemoteResize) {
+          return;
+        }
+        const now = Date.now();
+        if (now - this._lastResize < 120) {
+          clearTimeout(this._resizeTimeout);
+          this._resizeTimeout = setTimeout(() => this._requestRemoteResize(), 120 - (now - this._lastResize));
+          return;
+        }
+        this._resizeTimeout = null;
+
+        const size = this._screenSize();
+        const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 1.25);
+        const targetW = Math.max(640, Math.round(size.w * dpr) & ~1);
+        const targetH = Math.max(480, Math.round(size.h * dpr) & ~1);
+
+        if (targetW === this._fbWidth && targetH === this._fbHeight) {
+          return;
+        }
+
+        this._pendingRemoteResize = true;
+        this._lastResize = now;
+        RFB.messages.setDesktopSize(this._sock, targetW, targetH, this._screenID, this._screenFlags);
+      }
+    }
+
+    let rfb = null;
+    let reconnectTimer = null;
+    let lastSyncedFromAndroid = '';
+
+    function syncAndroidClipboardToRemote() {
+      if (!rfb || !window.AndroidClipboard || typeof window.AndroidClipboard.readText !== 'function') {
+        return;
+      }
+      try {
+        const txt = window.AndroidClipboard.readText();
+        if (txt && txt !== lastSyncedFromAndroid) {
+          lastSyncedFromAndroid = txt;
+          rfb.clipboardPasteFrom(txt);
+        }
+      } catch (_) {}
+    }
+
+    // Safety net: ensure noVNC's mouse capture overlay can never get stuck on Android WebView
+    function clearStuckCaptureIfIdle(e) {
+      if (e && typeof e.buttons === 'number' && e.buttons !== 0) {
+        return;
+      }
+      if (document.captureElement) {
+        releaseCapture();
+      }
+    }
+    window.addEventListener('pointerup', clearStuckCaptureIfIdle, true);
+    window.addEventListener('pointercancel', () => releaseCapture(), true);
+    window.addEventListener('blur', () => releaseCapture(), true);
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' && e.buttons === 0 && document.captureElement) {
+        releaseCapture();
+      }
+    }, true);
+
+    function connect() {
+      clearTimeout(reconnectTimer);
+      if (rfb) {
+        try { rfb.disconnect(); } catch (_) {}
+        rfb = null;
+      }
+      statusEl.textContent = 'Conectando con Grok Build...';
+      overlayEl.classList.remove('hidden');
+
+      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      const wsUrl = `${proto}://${window.location.host}/websockify`;
+
+      rfb = new HiDpiRFB(screenEl, wsUrl, { shared: true });
+      rfb.scaleViewport = true;
+      rfb.resizeSession = true;
+      rfb.qualityLevel = 7;
+      rfb.compressionLevel = 2;
+      rfb.showDotCursor = false;
+      rfb.focusOnClick = true;
+
+      rfb.addEventListener('connect', () => {
+        overlayEl.classList.add('hidden');
+        rfb.focus();
+        syncAndroidClipboardToRemote();
+      });
+
+      rfb.addEventListener('disconnect', () => {
+        statusEl.textContent = 'Reconectando con Grok Build...';
+        overlayEl.classList.remove('hidden');
+        reconnectTimer = setTimeout(connect, 1000);
+      });
+
+      rfb.addEventListener('clipboard', (e) => {
+        const text = e.detail && e.detail.text;
+        if (text && window.AndroidClipboard && typeof window.AndroidClipboard.writeText === 'function') {
+          lastSyncedFromAndroid = text;
+          try { window.AndroidClipboard.writeText(text); } catch (_) {}
+        }
+      });
+    }
+
+    window.addEventListener('focus', syncAndroidClipboardToRemote);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) syncAndroidClipboardToRemote();
+    });
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+        syncAndroidClipboardToRemote();
+      }
+    }, true);
+
+    window.__syncAndroidClipboard = syncAndroidClipboardToRemote;
+
+    connect();
+  </script>
+</body>
+</html>
