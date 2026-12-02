@@ -67,6 +67,7 @@
 
   <script type="module">
     import RFB from './core/rfb.js';
+    import { clientToElement } from './core/util/element.js';
     import { releaseCapture } from './core/util/events.js';
 
     const screenEl = document.getElementById('screen');
@@ -77,6 +78,9 @@
     // 1) Requests physical pixel resolution from Xtigervnc for crisp Retina rendering.
     // 2) Disables noVNC's fake fallback <canvas> cursor & `cursor: none` so GooglebookOS's
     //    native hardware OS pointer is ALWAYS visible and never freezes or duplicates.
+    // 3) Exposes sendHoverAtClient() so both Pointer Events (`pointermove`) and Android's
+    //    native ACTION_HOVER_MOVE bridge keep hover menus/tooltips alive even when Chromium
+    //    Android WebView suppresses legacy `mousemove` events (noVNC #1727).
     class HiDpiRFB extends RFB {
       constructor(target, url, options) {
         super(target, url, options);
@@ -99,6 +103,33 @@
         if (this._canvas) {
           this._canvas.style.cursor = 'default';
         }
+      }
+
+      _handleMouseMove(x, y) {
+        if (
+          this._mousePos &&
+          this._mousePos.x === x &&
+          this._mousePos.y === y &&
+          this._lastMoveMask === this._mouseButtonMask
+        ) {
+          return;
+        }
+        this._lastMoveMask = this._mouseButtonMask;
+        super._handleMouseMove(x, y);
+      }
+
+      sendHoverAtClient(clientX, clientY) {
+        if (this._rfbConnectionState !== 'connected' || this._viewOnly || !this._canvas) {
+          return;
+        }
+        if (document.captureElement) {
+          releaseCapture();
+        }
+        const pos = clientToElement(clientX, clientY, this._canvas);
+        if (this._mouseButtonMask !== 0) {
+          this._handleMouseButton(pos.x, pos.y, 0);
+        }
+        this._handleMouseMove(pos.x, pos.y);
       }
 
       _requestRemoteResize() {
@@ -134,6 +165,17 @@
     let rfb = null;
     let reconnectTimer = null;
     let lastSyncedFromAndroid = '';
+    let lastDomHoverTime = 0;
+    let lastNativeHostPing = 0;
+
+    function markDomHoverAlive() {
+      const now = performance.now();
+      lastDomHoverTime = now;
+      if (now - lastNativeHostPing >= 60 && window.AndroidHost && typeof window.AndroidHost.notifyDomHover === 'function') {
+        lastNativeHostPing = now;
+        try { window.AndroidHost.notifyDomHover(); } catch (_) {}
+      }
+    }
 
     function syncAndroidClipboardToRemote() {
       if (!rfb || !window.AndroidClipboard || typeof window.AndroidClipboard.readText !== 'function') {
@@ -148,23 +190,64 @@
       } catch (_) {}
     }
 
-    // Safety net: ensure noVNC's mouse capture overlay can never get stuck on Android WebView
-    function clearStuckCaptureIfIdle(e) {
+    // Safety net: ensure noVNC's mouse capture overlay never stays stuck, without racing mouseup.
+    function scheduleReleaseCaptureIfIdle(e) {
       if (e && typeof e.buttons === 'number' && e.buttons !== 0) {
         return;
       }
-      if (document.captureElement) {
-        releaseCapture();
-      }
+      lastDomHoverTime = 0;
+      setTimeout(() => {
+        if (document.captureElement) {
+          releaseCapture();
+        }
+      }, 0);
     }
-    window.addEventListener('pointerup', clearStuckCaptureIfIdle, true);
-    window.addEventListener('pointercancel', () => releaseCapture(), true);
-    window.addEventListener('blur', () => releaseCapture(), true);
+    window.addEventListener('pointerup', scheduleReleaseCaptureIfIdle, true);
+    window.addEventListener('mouseup', scheduleReleaseCaptureIfIdle, true);
+    window.addEventListener('pointercancel', () => {
+      lastDomHoverTime = 0;
+      releaseCapture();
+    }, true);
+    window.addEventListener('blur', () => {
+      lastDomHoverTime = 0;
+      releaseCapture();
+    }, true);
+
+    // Forward hover moves from BOTH Pointer Events and Mouse Events so hover menus & tooltips
+    // stay responsive even when Android WebView drops legacy `mousemove` on canvas.
     window.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'mouse' && e.buttons === 0 && document.captureElement) {
-        releaseCapture();
+      if (e.pointerType === 'touch') {
+        return;
+      }
+      if (e.buttons === 0) {
+        markDomHoverAlive();
+        if (rfb) {
+          rfb.sendHoverAtClient(e.clientX, e.clientY);
+        }
       }
     }, true);
+    window.addEventListener('mousemove', (e) => {
+      if (e.buttons === 0) {
+        markDomHoverAlive();
+        if (rfb) {
+          rfb.sendHoverAtClient(e.clientX, e.clientY);
+        }
+      }
+    }, true);
+
+    // Fallback bridge called by MainActivity.dispatchGenericMotionEvent(ACTION_HOVER_MOVE)
+    // when Chromium Android WebView stops emitting DOM pointermove/mousemove after clicks.
+    window.__androidHoverMove = (nx, ny) => {
+      if (!rfb || !Number.isFinite(nx) || !Number.isFinite(ny)) {
+        return;
+      }
+      if (performance.now() - lastDomHoverTime < 80) {
+        return;
+      }
+      const clientX = Math.max(0, Math.min(1, nx)) * window.innerWidth;
+      const clientY = Math.max(0, Math.min(1, ny)) * window.innerHeight;
+      rfb.sendHoverAtClient(clientX, clientY);
+    };
 
     function connect() {
       clearTimeout(reconnectTimer);

@@ -2,6 +2,8 @@ package com.oft3r.grokbuild
 
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
+import kotlin.math.abs
 
 enum class ConnectionState {
     CHECKING,
@@ -32,6 +34,47 @@ interface VmStarter {
 
 object GrokEndpoints {
     const val DEFAULT_NOVNC_URL = "http://localhost:18086/"
+}
+
+data class NormalizedPoint(val x: Float, val y: Float)
+
+object HoverCoordinateHelper {
+    const val MIN_HOVER_INTERVAL_MS = 16L
+    const val DOM_HOVER_ACTIVE_WINDOW_MS = 120L
+    private const val MIN_DELTA = 0.0005f
+
+    fun toNormalizedPoint(
+        windowX: Float,
+        windowY: Float,
+        viewLeftInWindow: Int,
+        viewTopInWindow: Int,
+        viewWidth: Int,
+        viewHeight: Int
+    ): NormalizedPoint? {
+        if (viewWidth <= 0 || viewHeight <= 0) return null
+        val localX = windowX - viewLeftInWindow
+        val localY = windowY - viewTopInWindow
+        if (localX < 0f || localY < 0f || localX > viewWidth.toFloat() || localY > viewHeight.toFloat()) {
+            return null
+        }
+        return NormalizedPoint(
+            x = (localX / viewWidth.toFloat()).coerceIn(0f, 1f),
+            y = (localY / viewHeight.toFloat()).coerceIn(0f, 1f)
+        )
+    }
+
+    fun isSignificantMove(prev: NormalizedPoint?, next: NormalizedPoint): Boolean {
+        if (prev == null) return true
+        return abs(next.x - prev.x) >= MIN_DELTA || abs(next.y - prev.y) >= MIN_DELTA
+    }
+
+    fun formatJsHoverCall(point: NormalizedPoint): String =
+        String.format(
+            Locale.US,
+            "window.__androidHoverMove && window.__androidHoverMove(%.5f,%.5f)",
+            point.x.coerceIn(0f, 1f),
+            point.y.coerceIn(0f, 1f)
+        )
 }
 
 object DeepLinkHelper {

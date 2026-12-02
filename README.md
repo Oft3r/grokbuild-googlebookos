@@ -9,7 +9,7 @@ This repository contains the complete, in-depth technical guide, Debian 13 ARM64
 * **Full Multi-Window, Borderless Dialogs & Bi-Directional OAuth/MCP Support:** Running inside a dedicated **Openbox + Xtigervnc** headless session enables instant focus switching between the **Editor** window, the rewritten **Agents Window (`workbench.glass.main.js`)**, and borderless always-on-top centered dialogs. Built-in dark overlays (`files.simpleDialog.enable`, `window.dialogStyle: custom`), dark GTK3 styling, foreground outbound browser relay (`Connect Slack`, `Connect GitHub`, MCP OAuth), and inbound `cursor://` / `grok-build://` deep-link forwarding make project opening and OAuth flows work seamlessly between Android Chrome and Grok Build.
 * **CSWSH Security & OAuth Relay Gateway:** A lightweight Node.js local gateway ([`grok_web_bridge.js`](scripts/grok_web_bridge.js)) fronts internal `websockify` (`127.0.0.1:18087`), strictly rejecting external WebSocket `Origin` headers (blocking Cross-Site WebSocket Hijacking), relaying outbound `http(s)://` links to the foreground APK over SSE (`GET /api/events` + loopback `POST /api/host-open-url`), and exposing a non-browser `POST /api/open-url` endpoint restricted exclusively to `cursor://` and `grok-build://` URIs.
 * **Single Native Window Bar:** Openbox strips all outer Linux window borders (`decor=no`, `maximized=yes`) and `"window.controlsStyle": "hidden"` disables Grok Build's internal minimize/maximize/close controls, leaving only Android's single native window bar.
-* **Native GooglebookOS System Pointer & 1:1 Accuracy:** Disables `noVNC`'s touch-fallback fake `<canvas>` cursor (which froze after clicks on touchscreen laptops) and eliminates Electron's `(16, 10)` Wayland CSD shadow pointer offset.
+* **Native GooglebookOS System Pointer, 1:1 Accuracy & Full Hover Support:** Disables `noVNC`'s touch-fallback fake `<canvas>` cursor, eliminates Electron's `(16, 10)` Wayland CSD shadow pointer offset, and bridges native Android `MotionEvent.ACTION_HOVER_MOVE` + DOM `pointermove` directly into `HiDpiRFB` — solving Chromium Android WebView's dropped-hover bug (`noVNC #1727`) so menu gliding (`File` → `Edit` → `Selection`), tooltips, and hover highlights work smoothly even immediately after clicks.
 * **Bi-Directional Android ↔ Grok Build Clipboard Bridge:** Custom JavaScript interface (`AndroidClipboardBridge`) paired with `autocutsel` / `vncconfig` for seamless `Ctrl+C` / `Ctrl+V` between Android apps and Grok Build.
 * **Tuned HiDPI Clarity & Smooth Refresh:** Dynamic framebuffer capped at `1.25x` with lossless zlib compression (`compressionLevel = 2`, `qualityLevel = 7`), `Xtigervnc -FrameRate 60 -CompareFB 1`, and internal `1.15x` UI scale.
 * **Unattended APT Auto-Updates:** Official ARM64 APT repository + `unattended-upgrades` + a smart `DPkg::Post-Invoke` hook that reapplies patches and restarts the service **only** when the `cursor` package actually upgrades.
@@ -39,9 +39,9 @@ In [`vscode-googlebookos`](https://github.com/Oft3r/vscode-googlebookos), the An
 ```mermaid
 flowchart LR
     subgraph Android["Android Host (GooglebookOS)"]
-        APK["Grok Build APK (com.oft3r.grokbuild) - WebView + Auto-Wake VM"]
+        APK["Grok Build APK (com.oft3r.grokbuild) - WebView + Hover Bridge + Auto-Wake VM"]
         Clip["AndroidClipboardBridge (ClipboardManager)"]
-        HostBridge["AndroidHostBridge (openExternalUrl)"]
+        HostBridge["AndroidHostBridge (openExternalUrl + notifyDomHover)"]
         Browser["Android System Browser (OAuth / Connect Slack / External Links)"]
     end
 
@@ -120,12 +120,12 @@ flowchart LR
 ```text
 .
 ├── README.md                                  # Complete technical documentation
-├── GrokBuild-debug.apk                        # Ready-to-install Android APK v2.2.0 (com.oft3r.grokbuild)
+├── GrokBuild-debug.apk                        # Ready-to-install Android APK v2.3.0 (com.oft3r.grokbuild)
 ├── scripts/
 │   ├── setup-vm.sh                            # Automated end-to-end setup script for Debian 13 ARM64
 │   ├── grok-desktop-session.sh                # Xtigervnc :1 + Openbox + autocutsel + Grok Build watchdog
 │   ├── openbox-rc.xml                         # Borderless, auto-maximizing, multi-window & dialog Openbox rules
-│   ├── grok-novnc-index.html                  # Custom HiDpiRFB client (native pointer + clipboard + SSE events)
+│   ├── grok-novnc-index.html                  # Custom HiDpiRFB client (native pointer + hover + clipboard + SSE)
 │   ├── grok_web_bridge.js                     # CSWSH Origin-validated proxy, SSE URL relay & cursor:// gateway
 │   ├── grok-xdg-open.sh                       # Foreground browser relay for Connect Slack / MCP OAuth links
 │   └── wayland-electron-proxy.py              # Wayland proxy fixing (16,10) CSD pointer offset for CLI launch
@@ -139,11 +139,12 @@ flowchart LR
         │   │   ├── mipmap-anydpi-v26/         # ic_launcher.xml / ic_launcher_round.xml
         │   │   └── values/strings.xml         # App label ("Grok Build")
         │   └── java/com/oft3r/grokbuild/
-        │       ├── MainActivity.kt            # Fullscreen WebView + Clipboard & Host Bridges + Deep Links + Auto-Wake
+        │       ├── MainActivity.kt            # Fullscreen WebView + Hover/Clipboard/Host Bridges + Deep Links + Auto-Wake
         │       ├── GrokLauncherViewModel.kt   # Pure JVM-testable MVVM state machine & deep-link queue
-        │       └── GrokLauncherModels.kt      # Interfaces, UI state, HttpServerProbe & HttpDeepLinkForwarder
+        │       └── GrokLauncherModels.kt      # UI state, HttpServerProbe, HttpDeepLinkForwarder & HoverCoordinateHelper
         └── test/java/com/oft3r/grokbuild/
             ├── GrokLauncherViewModelTest.kt   # JVM unit tests for connection, wake & deep-link state machine
+            ├── HoverCoordinateHelperTest.kt   # JVM unit tests for window-to-WebView hover math & locale-safe JS formatting
             ├── HttpGrokLauncherClientTest.kt  # Live ServerSocket integration tests for probe & deep-link client
             └── GrokLauncherScreenRobolectricTest.kt # Headless Compose UI tests via Robolectric
 ```
@@ -205,10 +206,10 @@ To guarantee seamless switching between **Editor** and **Agents Window** with ze
 
 Instead of `noVNC`'s default UI (which adds sidebars and triggers a broken touch-fallback cursor on Android WebView), [`scripts/grok-novnc-index.html`](scripts/grok-novnc-index.html) is served at `/usr/local/share/grok-novnc/index.html`:
 
-1. **Native GooglebookOS Pointer:**
-   * On touchscreen laptops (`navigator.maxTouchPoints > 0`), `noVNC`'s `cursor.js` sets `cursor: none` (hiding the Android system pointer) and draws a software `<canvas>` cursor that freezes after the first click in Android WebView.
+1. **Native GooglebookOS Pointer & Full Hover Support:**
+   * On touchscreen laptops (`navigator.maxTouchPoints > 0`), `noVNC`'s `cursor.js` sets `cursor: none` (hiding the Android system pointer) and draws a software `<canvas>` cursor that freezes after clicks in Android WebView.
    * `HiDpiRFB` calls `this._cursor.detach()`, replaces `this._cursor` with a no-op, and enforces `cursor: default !important` while keeping `pseudoEncodingCursor` negotiated so `Xtigervnc` does not paint a duplicate cursor into the stream either.
-   * Global `pointerup`, `pointercancel`, `blur`, and idle `pointermove` listeners call `releaseCapture()` so `#noVNC_mouse_capture_elem` never stays stuck.
+   * Because Chromium Android WebView can drop legacy `mousemove` events during unpressed hover — especially after clicks (`noVNC #1727`) — `HiDpiRFB` adds `sendHoverAtClient(clientX, clientY)` with coordinate deduplication, listens to both `pointermove` (non-touch) and `mousemove` on `window`, defers `releaseCapture()` cleanup safely after `mouseup`, and exposes `window.__androidHoverMove(nx, ny)` for the native Android `ACTION_HOVER_MOVE` fallback bridge.
 2. **Smooth Refresh & Crisp Text:**
    * On QHD+ (`2560 × 1600`, `devicePixelRatio = 2`) screens, requesting full `2x` uncompressed frames pushed `2560 × 1402` (~14.4 MB/frame) through software rendering, causing slide-show stuttering.
    * `HiDpiRFB` caps the remote framebuffer multiplier to **`1.25x`** (`~1600 × 876`, **61% fewer pixels**), enables lossless zlib Tight compression (`compressionLevel = 2`, `qualityLevel = 7`), and pairs it with Electron's **`1.15x`** scale factor.
@@ -244,12 +245,12 @@ Instead of `noVNC`'s default UI (which adds sidebars and triggers a broken touch
 
 ---
 
-### Step 6: Native Android App (`com.oft3r.grokbuild`, `GrokBuild-debug.apk` v2.2.0)
+### Step 6: Native Android App (`com.oft3r.grokbuild`, `GrokBuild-debug.apk` v2.3.0)
 
-Built with Kotlin, Jetpack Compose, MVVM, and Test-Driven Development (TDD — 10 passing automated tests across JVM unit, live `ServerSocket` HTTP integration, and headless Compose Robolectric suites):
+Built with Kotlin, Jetpack Compose, MVVM, and Test-Driven Development (TDD — 13 passing automated tests across JVM unit, live `ServerSocket` HTTP integration, hover coordinate math, and headless Compose Robolectric suites):
 
 * **`GrokLauncherViewModel`:** Probes `http://localhost:18086/`. If unreachable, wakes `com.android.virtualization.terminal` in the background, polls until reachable, transitions to `READY`, calls `bringLauncherToFront()` to conceal Terminal behind Grok Build, and flushes any queued `cursor://` / `grok-build://` deep links via `HttpDeepLinkForwarder`.
-* **`MainActivity`:** Hosts a hardware-accelerated edge-to-edge `WebView` with `LOAD_NO_CACHE` (so tuning `/usr/local/share/grok-novnc/index.html` takes effect immediately without reinstalling the APK), `AndroidClipboardBridge` synced on focus/resume, `AndroidHostBridge.openExternalUrl()` for foreground `Intent.ACTION_VIEW` launches, `onNewIntent()` deep-link capture (`cursor://` / `grok-build://`), and Back mapped to `moveTaskToBack(true)`.
+* **`MainActivity`:** Hosts a hardware-accelerated edge-to-edge `WebView` with `LOAD_NO_CACHE` (so tuning `/usr/local/share/grok-novnc/index.html` takes effect immediately without reinstalling the APK), `AndroidClipboardBridge` synced on focus/resume, `AndroidHostBridge` (`openExternalUrl()` for foreground `Intent.ACTION_VIEW` launches and `notifyDomHover()` for zero-overhead hover health tracking), native `dispatchGenericMotionEvent(ACTION_HOVER_MOVE)` + `HoverCoordinateHelper` (forwarding normalized 60 Hz hover coordinates to `window.__androidHoverMove(nx, ny)` whenever WebView drops DOM hover after clicks), `onNewIntent()` deep-link capture (`cursor://` / `grok-build://`), and Back mapped to `moveTaskToBack(true)`.
 * **AOSP & Play Protect Compliance:** `minSdk = 26`, `targetSdk = 36`, 64-bit `arm64-v8a` support, explicit `android:exported="true"`, and minimal permissions (`INTERNET` only).
 
 ---

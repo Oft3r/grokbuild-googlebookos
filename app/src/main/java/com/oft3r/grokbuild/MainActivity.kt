@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -16,6 +18,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.util.concurrent.atomic.AtomicLong
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -119,7 +122,10 @@ class AndroidClipboardBridge(private val context: Context) {
     }
 }
 
-class AndroidHostBridge(private val context: Context) {
+class AndroidHostBridge(
+    private val context: Context,
+    private val onDomHover: () -> Unit = {}
+) {
     @JavascriptInterface
     fun openExternalUrl(rawUrl: String?) {
         if (!DeepLinkHelper.isSupportedExternalHttpUrl(rawUrl)) return
@@ -131,12 +137,21 @@ class AndroidHostBridge(private val context: Context) {
         } catch (_: Exception) {
         }
     }
+
+    @JavascriptInterface
+    fun notifyDomHover() {
+        onDomHover()
+    }
 }
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var viewModel: GrokLauncherViewModel
     private var webViewRef: WebView? = null
+    private val lastDomHoverUptimeMs = AtomicLong(0L)
+    private var lastNativeHoverSentMs = 0L
+    private var lastNativeHoverPoint: NormalizedPoint? = null
+    private val webViewWindowLoc = IntArray(2)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -163,10 +178,70 @@ class MainActivity : ComponentActivity() {
                     uiState = state,
                     onRetry = { viewModel.connectAndLaunch() },
                     onOpenTerminal = { viewModel.openTerminalManually() },
-                    onWebViewCreated = { webViewRef = it }
+                    onWebViewCreated = { webViewRef = it },
+                    onDomHover = { lastDomHoverUptimeMs.set(SystemClock.uptimeMillis()) }
                 )
             }
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_UP ||
+            ev.actionMasked == MotionEvent.ACTION_POINTER_UP ||
+            ev.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            // Immediately re-arm native hover fallback after clicks in case Android WebView drops DOM mousemove.
+            lastDomHoverUptimeMs.set(0L)
+            lastNativeHoverPoint = null
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_BUTTON_RELEASE -> {
+                lastDomHoverUptimeMs.set(0L)
+                lastNativeHoverPoint = null
+            }
+            MotionEvent.ACTION_HOVER_ENTER,
+            MotionEvent.ACTION_HOVER_MOVE -> {
+                if (ev.buttonState == 0) {
+                    forwardNativeHoverIfNeeded(ev)
+                }
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    internal fun forwardNativeHoverIfNeeded(ev: MotionEvent) {
+        val wv = webViewRef ?: return
+        if (!wv.isAttachedToWindow || wv.width <= 0 || wv.height <= 0) return
+
+        val now = SystemClock.uptimeMillis()
+        if (now - lastDomHoverUptimeMs.get() < HoverCoordinateHelper.DOM_HOVER_ACTIVE_WINDOW_MS) {
+            return
+        }
+        if (now - lastNativeHoverSentMs < HoverCoordinateHelper.MIN_HOVER_INTERVAL_MS) {
+            return
+        }
+
+        wv.getLocationInWindow(webViewWindowLoc)
+        val point = HoverCoordinateHelper.toNormalizedPoint(
+            windowX = ev.x,
+            windowY = ev.y,
+            viewLeftInWindow = webViewWindowLoc[0],
+            viewTopInWindow = webViewWindowLoc[1],
+            viewWidth = wv.width,
+            viewHeight = wv.height
+        ) ?: return
+
+        if (!HoverCoordinateHelper.isSignificantMove(lastNativeHoverPoint, point)) {
+            return
+        }
+
+        lastNativeHoverSentMs = now
+        lastNativeHoverPoint = point
+        wv.evaluateJavascript(HoverCoordinateHelper.formatJsHoverCall(point), null)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -220,7 +295,8 @@ fun GrokBuildScreen(
     uiState: GrokUiState,
     onRetry: () -> Unit,
     onOpenTerminal: () -> Unit,
-    onWebViewCreated: (WebView) -> Unit
+    onWebViewCreated: (WebView) -> Unit,
+    onDomHover: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -244,7 +320,7 @@ fun GrokBuildScreen(
                                 "AndroidClipboard"
                             )
                             addJavascriptInterface(
-                                AndroidHostBridge(context),
+                                AndroidHostBridge(context, onDomHover),
                                 "AndroidHost"
                             )
                             settings.apply {
